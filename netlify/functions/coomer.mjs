@@ -12,8 +12,7 @@ export default async (request) => {
     const upstream = await fetch(upstreamUrl, {
       method: "GET",
       headers: {
-        // Keep the suggested text/css preference while accepting API payloads.
-        Accept: "text/css, application/json;q=0.9, text/plain;q=0.8, */*;q=0.7"
+        Accept: "text/css"
       },
       signal: AbortSignal.timeout(20000)
     });
