@@ -17,7 +17,7 @@
 <div class="footer">CreatorVault is an independent interface and is not affiliated with Coomer. Media and creator data are provided by the API.</div>
 </main><div id="viewer" class="viewer hidden"><div class="viewerbox"><div class="viewerhead"><strong id="viewerTitle">Media</strong><button id="closeViewer">Close ✕</button></div><div id="viewerContent"></div><p id="viewerInfo" class="muted"></p></div></div>
 <script>
-const API='https://coomer.st/api/v1';
+const API='/api/v1';
 const $=id=>document.getElementById(id);
 let creators=[],posts=[],selected=null,offset=0,mode='creators',busy=false;
 const status=t=>$('status').textContent=t;
