@@ -17,7 +17,7 @@ export default async (request) => {
     const upstream = await fetch(upstreamUrl, {
       method: "GET",
       headers: {
-        Accept: "application/json, text/plain, */*"
+        Accept: "text/css"
       },
       signal: AbortSignal.timeout(20000)
     });
