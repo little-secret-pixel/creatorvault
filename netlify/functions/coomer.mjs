@@ -16,7 +16,12 @@ export default async (request) => {
   });
 
   const headers = new Headers(result.headers);
-  return new Response(result.status === 204 ? null : result.body, {
+  const body =
+    result.status === 204
+      ? null
+      : new Uint8Array(result.body.buffer, result.body.byteOffset, result.body.byteLength);
+
+  return new Response(body, {
     status: result.status,
     headers,
   });

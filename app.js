@@ -918,6 +918,9 @@ function renderCreatorCards(append = false) {
       ? `${creators.length.toLocaleString()} of ${creatorTotal.toLocaleString()}`
       : `${creators.length.toLocaleString()} shown`;
 
+  if (creators.length === 0) {
+    $("creatorEmpty").textContent = "No creators match your search.";
+  }
   $("creatorEmpty").classList.toggle("hidden", creators.length > 0);
   $("moreCreators").classList.toggle("hidden", !hasMoreCreators);
   $("moreCreators").disabled = isLoadingCreators || !hasMoreCreators;
@@ -1030,8 +1033,22 @@ async function loadCreators({ reset = true } = {}) {
     setStatus(`Could not load creators: ${error.message}`);
     if (reset) {
       $("creatorGrid").innerHTML = "";
-      $("creatorEmpty").textContent = "Unable to load creators right now.";
-      $("creatorEmpty").classList.remove("hidden");
+      const emptyEl = $("creatorEmpty");
+      emptyEl.innerHTML = `
+        <span>Could not load creators: ${escapeHtml(error.message)}</span>
+        <div class="empty-actions">
+          <button type="button" class="primary" data-retry-creators="1">Retry</button>
+          <button type="button" data-open-proxy-config="1">API proxy settings</button>
+        </div>
+      `;
+      emptyEl.querySelector("[data-retry-creators]")?.addEventListener("click", () => {
+        directFallbackAttempted = false;
+        loadCreators({ reset: true });
+      });
+      emptyEl.querySelector("[data-open-proxy-config]")?.addEventListener("click", () => {
+        showApiConfigCard();
+      });
+      emptyEl.classList.remove("hidden");
       $("moreCreators").classList.add("hidden");
     }
   }

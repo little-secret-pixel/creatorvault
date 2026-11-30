@@ -455,6 +455,15 @@ select:focus-visible,
   border-color: var(--border-strong);
 }
 
+.search-wrap input::-webkit-search-decoration,
+.search-wrap input::-webkit-search-cancel-button,
+.search-wrap input::-webkit-search-results-button,
+.search-wrap input::-webkit-search-results-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
 .search-clear {
   position: absolute;
   right: 6px;
