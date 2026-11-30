@@ -7,12 +7,18 @@ export const config = {
 export default async (request) => {
   try {
     const incoming = new URL(request.url);
-    const upstreamUrl = new URL(incoming.pathname + incoming.search, "https://coomer.st");
+    const apiPrefix = "/api/v1";
+    if (!incoming.pathname.startsWith(apiPrefix + "/")) {
+      return Response.json({ error: "Unknown API route" }, { status: 404 });
+    }
+
+    const upstreamPath = incoming.pathname.slice(apiPrefix.length);
+    const upstreamUrl = new URL(upstreamPath + incoming.search, "https://coomer.st");
 
     const upstream = await fetch(upstreamUrl, {
       method: "GET",
       headers: {
-        Accept: "text/css"
+        Accept: "application/json, text/plain"
       },
       signal: AbortSignal.timeout(20000)
     });
