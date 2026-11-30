@@ -1,107 +1,213 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#100d18">
+    <meta name="theme-color" content="#0b0b0f">
+    <meta name="creatorvault-api" content="">
     <meta name="description" content="A searchable browser for creator profiles and public posts powered by the Coomer API.">
     <meta property="og:title" content="CreatorVault — Creator &amp; Media Explorer">
     <meta property="og:description" content="A searchable browser for creator profiles and public posts powered by the Coomer API.">
     <title>CreatorVault — Creator &amp; Media Explorer</title>
-    <link rel="stylesheet" href="/styles.css">
-    <script src="/app.js" defer></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,700;1,9..40,400&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem("creatorvault.theme");
+          var theme = saved === "light" || saved === "dark" ? saved : "dark";
+          document.documentElement.dataset.theme = theme;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute("content", theme === "light" ? "#f7f7fa" : "#0b0b0f");
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="stylesheet" href="./styles.css">
+    <script src="./app.js" defer></script>
   </head>
   <body>
-    <main class="shell">
-      <header class="top">
-        <div class="brand">Creator<span>Vault</span></div>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a href="#creators" id="brandHome" class="brand">Creator<span>Vault</span></a>
+
         <nav class="nav" aria-label="Main navigation">
-          <button id="creatorsTab" class="primary btn-with-icon" type="button">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
-              <circle cx="9" cy="7" r="4"></circle>
-              <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
-              <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-            </svg>
+          <button id="creatorsTab" class="nav-link active" type="button" aria-current="page">
             <span>Creators</span>
           </button>
-          <button id="mediaTab" class="btn-with-icon" type="button">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-              <circle cx="8.5" cy="8.5" r="1.5"></circle>
-              <polyline points="21 15 16 10 5 21"></polyline>
-            </svg>
+          <button id="mediaTab" class="nav-link" type="button">
             <span>Recent media</span>
           </button>
+          <button id="bookmarksTab" class="nav-link" type="button">
+            <span>Bookmarks</span>
+            <span id="bookmarksNavCount" class="nav-count hidden" aria-label="Saved items"></span>
+          </button>
         </nav>
-      </header>
 
-      <section class="hero">
+        <div class="topbar-action">
+          <button id="themeToggle" class="icon-btn theme-btn" type="button" aria-label="Switch to light mode" title="Switch theme">
+            <svg id="themeIconSun" class="icon hidden" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="5"></circle>
+              <line x1="12" y1="1" x2="12" y2="3"></line>
+              <line x1="12" y1="21" x2="12" y2="23"></line>
+              <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+              <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+              <line x1="1" y1="12" x2="3" y2="12"></line>
+              <line x1="21" y1="12" x2="23" y2="12"></line>
+              <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+              <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+            </svg>
+            <svg id="themeIconMoon" class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+            <span id="themeToggleLabel" class="theme-label">Light</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="shell">
+      <section id="heroSection" class="hero feed-column">
         <h1>Explore creators.<br><span class="accent-text">Discover their media.</span></h1>
-        <p>A searchable browser for creator profiles and public posts powered by the Coomer API.</p>
-        <div class="warning">
+        <p class="hero-lead">A clean, focused archive browser for creator profiles and public posts powered by the Coomer API.</p>
+        <div class="warning" role="note">
           <svg class="icon warning-icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
             <line x1="12" y1="9" x2="12" y2="13"></line>
             <line x1="12" y1="17" x2="12.01" y2="17"></line>
           </svg>
-          <span>18+ notice: This site may surface adult content. Use responsibly and follow the laws and terms that apply where you live.</span>
+          <span>18+ notice: This interface surfaces adult content from public archives. Use responsibly and follow applicable local laws.</span>
         </div>
       </section>
 
-      <div class="toolbar">
-        <div class="search-wrap">
-          <svg class="icon search-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="11" cy="11" r="8"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
-          <input id="search" type="search" placeholder="Search creators or media…" aria-label="Search creators or media">
+      <section id="apiConfigCard" class="api-config feed-column hidden" aria-label="API proxy configuration">
+        <div class="api-config-head">
+          <div class="api-config-title">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="2" y1="12" x2="22" y2="12"></line>
+              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+            </svg>
+            <strong>Connect an API proxy</strong>
+          </div>
+          <button id="closeApiConfig" class="icon-only-btn" type="button" aria-label="Close proxy settings">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
         </div>
-        <select id="service" aria-label="Filter by platform">
-          <option value="">All platforms</option>
-        </select>
-        <select id="sort" aria-label="Sort creators">
-          <option value="popular">Most popular</option>
-          <option value="updated">Recently updated</option>
-          <option value="name">Name (A–Z)</option>
-        </select>
-        <button id="refresh" class="btn-with-icon" type="button">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <polyline points="23 4 23 10 17 10"></polyline>
-            <polyline points="1 20 1 14 7 14"></polyline>
-            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
-          </svg>
-          <span>Refresh</span>
-        </button>
+        <p id="apiConfigHint" class="muted api-config-hint">
+          Static hosts like GitHub Pages cannot run serverless functions. Paste your deployed Netlify or Vercel CreatorVault URL below to proxy Coomer requests.
+        </p>
+        <form id="apiConfigForm" class="api-config-form">
+          <input id="apiBaseInput" type="url" placeholder="https://your-site.netlify.app" aria-label="Proxy base URL" autocomplete="off">
+          <button class="primary" type="submit">Connect</button>
+          <button id="apiBaseReset" type="button">Reset</button>
+        </form>
+        <p id="apiConfigError" class="api-config-error hidden" role="alert"></p>
+      </section>
+
+      <div id="workspaceToolbar" class="toolbar-stack feed-column">
+        <div class="toolbar">
+          <div class="search-wrap">
+            <svg class="icon search-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input id="search" type="search" placeholder="Search creators…" aria-label="Search creators" autocomplete="off">
+            <button id="clearSearch" class="search-clear hidden" type="button" aria-label="Clear search">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+          <select id="service" aria-label="Filter by platform">
+            <option value="">All platforms</option>
+          </select>
+          <select id="sort" aria-label="Sort creators">
+            <option value="popular">Most popular</option>
+            <option value="updated">Recently updated</option>
+            <option value="name">Name (A–Z)</option>
+          </select>
+          <button id="refresh" class="btn-with-icon" type="button">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <polyline points="1 20 1 14 7 14"></polyline>
+              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+            </svg>
+            <span>Refresh</span>
+          </button>
+        </div>
+
+        <div id="mediaFilterBar" class="filter-bar hidden" role="group" aria-label="Filter posts by media type">
+          <div class="segmented" id="mediaTypeControl">
+            <button type="button" class="seg-btn active" data-media-type="all" aria-pressed="true">All</button>
+            <button type="button" class="seg-btn" data-media-type="images" aria-pressed="false">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                <polyline points="21 15 16 10 5 21"></polyline>
+              </svg>
+              <span>Images</span>
+            </button>
+            <button type="button" class="seg-btn" data-media-type="videos" aria-pressed="false">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <polygon points="5 3 19 12 5 21 5 3"></polygon>
+              </svg>
+              <span>Videos</span>
+            </button>
+          </div>
+          <span id="mediaFilterSummary" class="muted tabular"></span>
+        </div>
       </div>
 
-      <div id="status" class="status" aria-live="polite">Connecting to API…</div>
+      <div id="status" class="status feed-column" aria-live="polite">Connecting to API…</div>
 
-      <section id="directory">
+      <section id="directory" class="feed-column">
         <div class="sectionhead">
           <h2>Creators</h2>
-          <span id="creatorCount" class="muted"></span>
+          <span id="creatorCount" class="muted tabular"></span>
         </div>
-        <div id="creatorGrid" class="grid"></div>
+        <div id="creatorGrid" class="feed"></div>
         <div id="creatorEmpty" class="empty hidden">No creators match your search.</div>
         <div class="load-more">
           <button id="moreCreators" class="hidden" type="button">Load more creators</button>
         </div>
       </section>
 
-      <section id="recent" class="hidden">
+      <section id="recent" class="feed-column hidden">
         <div class="sectionhead">
           <h2>Recent media</h2>
-          <span id="mediaCount" class="muted"></span>
+          <span id="mediaCount" class="muted tabular"></span>
         </div>
-        <div id="mediaGrid" class="grid"></div>
-        <div id="mediaEmpty" class="empty hidden">No media matches your filter.</div>
+        <div id="mediaGrid" class="feed"></div>
+        <div id="mediaEmpty" class="empty hidden"></div>
         <div class="load-more">
           <button id="moreRecent" class="hidden" type="button">Load more media</button>
         </div>
       </section>
 
-      <section id="detail" class="hidden">
+      <section id="bookmarks" class="feed-column hidden">
+        <div class="sectionhead">
+          <h2>Bookmarks</h2>
+          <div class="segmented" id="bookmarksSubControl" role="group" aria-label="Bookmark category">
+            <button type="button" class="seg-btn active" data-bookmark-tab="creators" aria-pressed="true">
+              <span>Creators</span>
+              <span id="bookmarkedCreatorsCount" class="seg-count tabular">0</span>
+            </button>
+            <button type="button" class="seg-btn" data-bookmark-tab="posts" aria-pressed="false">
+              <span>Posts</span>
+              <span id="bookmarkedPostsCount" class="seg-count tabular">0</span>
+            </button>
+          </div>
+        </div>
+        <div id="bookmarksGrid" class="feed"></div>
+        <div id="bookmarksEmpty" class="empty hidden"></div>
+      </section>
+
+      <section id="detail" class="feed-column hidden">
         <button class="back btn-with-icon" id="back" type="button">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <line x1="19" y1="12" x2="5" y2="12"></line>
@@ -109,47 +215,117 @@
           </svg>
           <span id="backLabel">Back to creators</span>
         </button>
-        <div id="profile" class="profile"></div>
+
+        <div id="profile" class="profile-card"></div>
+
         <div class="sectionhead">
           <h2>Posts</h2>
-          <span id="postCount" class="muted"></span>
+          <span id="postCount" class="muted tabular"></span>
         </div>
-        <div id="postGrid" class="grid"></div>
-        <div id="postEmpty" class="empty hidden">No posts found for this creator.</div>
+        <div id="postGrid" class="feed"></div>
+        <div id="postEmpty" class="empty hidden"></div>
         <div class="load-more">
           <button id="more" type="button">Load more posts</button>
         </div>
       </section>
 
       <footer class="footer">
-        CreatorVault is an independent interface and is not affiliated with Coomer. Media and creator data are provided by the API.
+        <div class="footer-inner">
+          <span>CreatorVault is an independent interface and is not affiliated with Coomer.</span>
+          <button id="openApiConfig" class="text-link-btn" type="button">API proxy settings</button>
+        </div>
       </footer>
     </main>
 
     <div id="viewer" class="viewer hidden" role="dialog" aria-modal="true" aria-labelledby="viewerTitle">
       <div class="viewerbox">
         <div class="viewerhead">
-          <strong id="viewerTitle">Media</strong>
+          <div class="viewer-heading">
+            <strong id="viewerTitle">Media</strong>
+            <span id="viewerCounter" class="muted tabular"></span>
+          </div>
           <div class="viewer-actions">
-            <button id="viewerCreatorBtn" class="hidden btn-with-icon" type="button">
+            <button id="viewerBookmarkBtn" class="icon-btn" type="button" aria-label="Bookmark post" title="Bookmark post (B)">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+              </svg>
+              <span class="action-label">Save</span>
+            </button>
+            <button id="viewerZoomBtn" class="icon-btn hidden" type="button" aria-label="Toggle zoom" title="Toggle zoom (Z)">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                <line x1="11" y1="8" x2="11" y2="14"></line>
+                <line x1="8" y1="11" x2="14" y2="11"></line>
+              </svg>
+              <span class="action-label">Zoom</span>
+            </button>
+            <a id="viewerDownloadLink" class="icon-btn hidden" href="#" target="_blank" rel="noopener noreferrer" aria-label="Open original file" title="Open original file">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span class="action-label">Original</span>
+            </a>
+            <button id="viewerCreatorBtn" class="icon-btn hidden" type="button" title="Open creator profile">
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
                 <circle cx="12" cy="7" r="4"></circle>
               </svg>
-              <span>View creator</span>
+              <span class="action-label">Creator</span>
             </button>
-            <button id="closeViewer" class="btn-with-icon" type="button">
-              <span>Close</span>
+            <button id="closeViewer" class="icon-btn" type="button" aria-label="Close viewer" title="Close (Esc)">
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                 <line x1="18" y1="6" x2="6" y2="18"></line>
                 <line x1="6" y1="6" x2="18" y2="18"></line>
               </svg>
+              <span class="action-label">Close</span>
             </button>
           </div>
         </div>
-        <div id="viewerContent" class="viewer-media"></div>
+
+        <div class="viewer-stage">
+          <button id="prevSlideBtn" class="stage-nav stage-prev hidden" type="button" aria-label="Previous file" title="Previous file (←)">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+          </button>
+
+          <div id="viewerContent" class="viewer-media"></div>
+
+          <button id="nextSlideBtn" class="stage-nav stage-next hidden" type="button" aria-label="Next file" title="Next file (→)">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <polyline points="9 18 15 12 9 6"></polyline>
+            </svg>
+          </button>
+        </div>
+
+        <div id="viewerFilmstrip" class="viewer-filmstrip hidden" role="list" aria-label="Post media gallery"></div>
+
         <p id="viewerInfo" class="muted viewer-info"></p>
+
+        <div class="viewer-footer">
+          <div class="viewer-post-nav">
+            <button id="prevPostBtn" class="btn-with-icon" type="button" title="Previous post (Shift + ←)">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <polyline points="15 18 9 12 15 6"></polyline>
+              </svg>
+              <span>Previous post</span>
+            </button>
+            <span id="viewerPostPos" class="muted tabular"></span>
+            <button id="nextPostBtn" class="btn-with-icon" type="button" title="Next post (Shift + →)">
+              <span>Next post</span>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <polyline points="9 18 15 12 9 6"></polyline>
+              </svg>
+            </button>
+          </div>
+          <span class="viewer-hints muted">Keys: ← / → navigate · Z zoom · B save · Esc close</span>
+        </div>
       </div>
     </div>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </body>
 </html>

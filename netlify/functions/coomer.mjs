@@ -3,7 +3,7 @@ import { proxyCoomerRequest } from "../../lib/coomer-proxy.mjs";
 // Netlify Function: proxies CreatorVault API calls to Coomer.
 export const config = {
   path: "/api/v1/*",
-  method: ["GET"],
+  method: ["GET", "OPTIONS"],
 };
 
 export default async (request) => {
@@ -16,7 +16,7 @@ export default async (request) => {
   });
 
   const headers = new Headers(result.headers);
-  return new Response(result.body, {
+  return new Response(result.status === 204 ? null : result.body, {
     status: result.status,
     headers,
   });

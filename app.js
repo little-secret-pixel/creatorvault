@@ -1,8 +1,11 @@
-const API = "/api/v1";
 const COOMER_ORIGIN = "https://coomer.st";
 const COOMER_IMG_ORIGIN = "https://img.coomer.st";
 const CREATORS_PAGE_SIZE = 60;
 const POSTS_PAGE_SIZE = 50;
+
+const THEME_STORAGE_KEY = "creatorvault.theme";
+const BOOKMARKS_STORAGE_KEY = "creatorvault.bookmarks.v1";
+const API_BASE_STORAGE_KEY = "creatorvault.apiBase";
 
 const $ = (id) => document.getElementById(id);
 
@@ -10,11 +13,19 @@ const ICONS = {
   video: `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>`,
   image: `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>`,
   file: `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>`,
-  heart: `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>`,
+  bookmark: `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>`,
+  bookmarkFilled: `<svg class="icon icon-filled" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>`,
 };
 
+// Navigation & view state
 let activeTab = "directory";
 let returnTab = "directory";
+let mediaTypeFilter = "all";
+let bookmarksSubTab = "creators";
+
+// API base state (supports local Express, Netlify, Vercel, and GitHub Pages + proxy URL)
+let apiBase = "/api/v1";
+let directFallbackAttempted = false;
 
 // Creators directory state
 let creators = [];
@@ -36,6 +47,7 @@ let recentRequestId = 0;
 
 // Creator detail & posts state
 let selectedCreator = null;
+let selectedProfileData = null;
 let selectedProfilePostCount = null;
 let posts = [];
 let postOffset = 0;
@@ -44,36 +56,168 @@ let hasMorePosts = true;
 let creatorRequestId = 0;
 let postRequestId = 0;
 
-// Modal viewer state
+// Bookmarks state
+let bookmarks = { creators: [], posts: [] };
+
+// Rich lightbox state
 let viewerReturnFocus = null;
 let viewerRequestId = 0;
-let viewerPostCreator = null;
+let viewerPostList = [];
+let viewerPostIndex = -1;
+let viewerAllowOpenCreator = false;
+let viewerFiles = [];
+let viewerSlideIndex = 0;
+let viewerZoomed = false;
+let viewerActivePost = null;
+
+// Timers & saved search
 let searchDebounceTimer = null;
+let toastTimer = null;
 let savedListSearch = "";
 
-function syncToolbarForView(view, creatorName = "") {
-  const searchInput = $("search");
-  if (view === "detail") {
-    const label = creatorName ? `Search posts by ${creatorName}…` : "Search creator's posts…";
-    searchInput.placeholder = label;
-    searchInput.setAttribute("aria-label", label);
-    $("service").classList.add("hidden");
-    $("sort").classList.add("hidden");
-  } else if (view === "recent") {
-    searchInput.placeholder = "Search recent posts…";
-    searchInput.setAttribute("aria-label", "Search recent posts");
-    $("service").classList.remove("hidden");
-    $("sort").classList.add("hidden");
-  } else {
-    searchInput.placeholder = "Search creators…";
-    searchInput.setAttribute("aria-label", "Search creators");
-    $("service").classList.remove("hidden");
-    $("sort").classList.remove("hidden");
+/* ==========================================================================
+   Theme Management
+   ========================================================================== */
+
+function getTheme() {
+  return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+}
+
+function applyTheme(theme, persist = true) {
+  const next = theme === "light" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute("content", next === "light" ? "#f7f7fa" : "#0b0b0f");
+  }
+
+  const isDark = next === "dark";
+  $("themeIconSun").classList.toggle("hidden", !isDark);
+  $("themeIconMoon").classList.toggle("hidden", isDark);
+  $("themeToggleLabel").textContent = isDark ? "Light" : "Dark";
+  $("themeToggle").setAttribute(
+    "aria-label",
+    isDark ? "Switch to light mode" : "Switch to dark mode",
+  );
+
+  if (persist) {
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {}
   }
 }
 
+/* ==========================================================================
+   API Base Resolution (Netlify, Vercel, Local Express & GitHub Pages)
+   ========================================================================== */
+
+function normalizeApiBaseInput(rawValue) {
+  const trimmed = String(rawValue || "").trim();
+  if (!trimmed) return "";
+
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  const isLocalHost =
+    parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLocalHost)) {
+    return null;
+  }
+
+  const cleanPath = parsed.pathname.replace(/\/+$/, "");
+  if (cleanPath.endsWith("/api/v1")) {
+    return `${parsed.origin}${cleanPath}`;
+  }
+  return `${parsed.origin}${cleanPath}/api/v1`;
+}
+
+function isStaticGithubPagesHost() {
+  return /\.github\.io$/i.test(window.location.hostname);
+}
+
+function initApiBase() {
+  // 1. Query param ?api=https://your-site.netlify.app
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const paramApi = params.get("api");
+    if (paramApi) {
+      const normalized = normalizeApiBaseInput(paramApi);
+      if (normalized) {
+        apiBase = normalized;
+        try {
+          localStorage.setItem(API_BASE_STORAGE_KEY, normalized);
+        } catch {}
+        return;
+      }
+    }
+  } catch {}
+
+  // 2. Saved proxy URL in localStorage
+  try {
+    const saved = localStorage.getItem(API_BASE_STORAGE_KEY);
+    if (saved) {
+      const normalized = normalizeApiBaseInput(saved);
+      if (normalized) {
+        apiBase = normalized;
+        return;
+      }
+    }
+  } catch {}
+
+  // 3. Optional HTML meta tag <meta name="creatorvault-api" content="...">
+  const metaApi = document
+    .querySelector('meta[name="creatorvault-api"]')
+    ?.getAttribute("content");
+  if (metaApi) {
+    const normalized = normalizeApiBaseInput(metaApi);
+    if (normalized) {
+      apiBase = normalized;
+      return;
+    }
+  }
+
+  // 4. Default: same-origin /api/v1 (works out of the box on Netlify, Vercel, and local Node)
+  apiBase = "/api/v1";
+}
+
+function showApiConfigCard(hintText = "") {
+  const card = $("apiConfigCard");
+  if (hintText) {
+    $("apiConfigHint").textContent = hintText;
+  }
+  $("apiConfigError").classList.add("hidden");
+  $("apiBaseInput").value = apiBase.startsWith("http")
+    ? apiBase.replace(/\/api\/v1$/, "")
+    : "";
+  card.classList.remove("hidden");
+}
+
+function hideApiConfigCard() {
+  $("apiConfigCard").classList.add("hidden");
+  $("apiConfigError").classList.add("hidden");
+}
+
+/* ==========================================================================
+   Toast & Utilities
+   ========================================================================== */
+
 function setStatus(message) {
   $("status").textContent = message;
+}
+
+function showToast(message) {
+  const el = $("toast");
+  el.textContent = message;
+  el.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el.classList.add("hidden");
+  }, 2400);
 }
 
 function escapeHtml(value) {
@@ -103,10 +247,14 @@ function truncateText(value, maxLength) {
 }
 
 function formatDate(value) {
-  if (!value) return "";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return String(value);
-  return parsed.toLocaleDateString(undefined, {
+  if (value === null || value === undefined || value === "") return "";
+  // Coomer creators list uses unix seconds; profiles & posts use ISO timestamps.
+  const date =
+    typeof value === "number"
+      ? new Date(value < 1e12 ? value * 1000 : value)
+      : new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleDateString(undefined, {
     year: "numeric",
     month: "short",
     day: "numeric",
@@ -130,9 +278,22 @@ function getCreatorId(creator) {
   return String(creator?.id || creator?.user || creator?.username || "");
 }
 
+function getCreatorKey(service, id) {
+  return `${String(service || "").toLowerCase()}:${String(id || "")}`;
+}
+
+function getPostKey(post) {
+  return `${String(post?.service || "").toLowerCase()}:${String(post?.user || "")}:${String(post?.id || "")}`;
+}
+
 function getCreatorIconUrl(service, id) {
   if (!service || !id) return "";
   return `${COOMER_IMG_ORIGIN}/icons/${encodeURIComponent(service)}/${encodeURIComponent(id)}`;
+}
+
+function getCreatorBannerUrl(service, id) {
+  if (!service || !id) return "";
+  return `${COOMER_IMG_ORIGIN}/banners/${encodeURIComponent(service)}/${encodeURIComponent(id)}`;
 }
 
 function isSafeHttpUrl(value) {
@@ -228,12 +389,13 @@ function getPostFiles(post) {
     const dedupeKey = rawPath || url;
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
+    const video = isVideoUrl(url);
     result.push({
       file,
       url,
-      isVideo: isVideoUrl(url),
-      isImage: isImageUrl(url),
-      thumbUrl: !isVideoUrl(url) ? getThumbnailUrl(file) : "",
+      isVideo: video,
+      isImage: !video && isImageUrl(url),
+      thumbUrl: !video ? getThumbnailUrl(file) : "",
     });
   }
 
@@ -244,21 +406,182 @@ function getPostPreviewInfo(post) {
   const files = getPostFiles(post);
   const firstImage = files.find((item) => !item.isVideo);
   const hasVideo = files.some((item) => item.isVideo);
+  const hasImage = files.some((item) => item.isImage || !item.isVideo);
 
   return {
     files,
     count: files.length,
     hasVideo,
+    hasImage,
     thumbUrl: firstImage ? firstImage.thumbUrl || firstImage.url : "",
     fallbackUrl: firstImage ? firstImage.url : "",
   };
 }
 
-async function apiGet(path) {
-  const response = await fetch(API + path, {
-    headers: { Accept: "application/json, text/plain" },
+function matchesMediaTypeFilter(post, filter = mediaTypeFilter) {
+  if (filter === "all") return true;
+  const info = getPostPreviewInfo(post);
+  if (filter === "images") return info.hasImage;
+  if (filter === "videos") return info.hasVideo;
+  return true;
+}
+
+/* ==========================================================================
+   Local Bookmarks Store (localStorage)
+   ========================================================================== */
+
+function loadBookmarks() {
+  try {
+    const raw = localStorage.getItem(BOOKMARKS_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    const savedCreators = Array.isArray(parsed?.creators)
+      ? parsed.creators.filter((item) => item && item.service && item.id)
+      : [];
+    const savedPosts = Array.isArray(parsed?.posts)
+      ? parsed.posts.filter((item) => item && item.service && item.user && item.id)
+      : [];
+    bookmarks = { creators: savedCreators, posts: savedPosts };
+  } catch {
+    bookmarks = { creators: [], posts: [] };
+  }
+}
+
+function saveBookmarks() {
+  try {
+    localStorage.setItem(BOOKMARKS_STORAGE_KEY, JSON.stringify(bookmarks));
+  } catch {}
+  updateBookmarkCounters();
+}
+
+function isCreatorBookmarked(service, id) {
+  const key = getCreatorKey(service, id);
+  return bookmarks.creators.some((item) => getCreatorKey(item.service, item.id) === key);
+}
+
+function isPostBookmarked(post) {
+  if (!post?.id) return false;
+  const key = getPostKey(post);
+  return bookmarks.posts.some((item) => getPostKey(item) === key);
+}
+
+function toggleCreatorBookmark(creator) {
+  const service = getCreatorService(creator);
+  const id = getCreatorId(creator);
+  if (!service || !id) return false;
+
+  const key = getCreatorKey(service, id);
+  const existingIndex = bookmarks.creators.findIndex(
+    (item) => getCreatorKey(item.service, item.id) === key,
+  );
+
+  let saved;
+  if (existingIndex >= 0) {
+    bookmarks.creators.splice(existingIndex, 1);
+    saved = false;
+    showToast("Removed creator from bookmarks");
+  } else {
+    bookmarks.creators.unshift({
+      service,
+      id,
+      name: getCreatorName(creator),
+      favorited: Number(creator?.favorited) || 0,
+      savedAt: Date.now(),
+    });
+    saved = true;
+    showToast(`Saved ${getCreatorName(creator)} to bookmarks`);
+  }
+
+  saveBookmarks();
+  syncBookmarkButtonsInDom();
+  if (activeTab === "bookmarks" && $("detail").classList.contains("hidden")) {
+    renderBookmarksView();
+  }
+  return saved;
+}
+
+function sanitizePostSnapshot(post) {
+  return {
+    id: String(post.id || ""),
+    user: String(post.user || ""),
+    service: String(post.service || ""),
+    title: String(post.title || ""),
+    substring: String(post.substring || ""),
+    content: String(post.content || "").slice(0, 1200),
+    published: post.published || post.added || "",
+    file: post.file && typeof post.file === "object" ? post.file : {},
+    attachments: Array.isArray(post.attachments) ? post.attachments.slice(0, 40) : [],
+    savedAt: Date.now(),
+  };
+}
+
+function togglePostBookmark(post) {
+  if (!post?.id || !post?.service || !post?.user) return false;
+
+  const key = getPostKey(post);
+  const existingIndex = bookmarks.posts.findIndex((item) => getPostKey(item) === key);
+
+  let saved;
+  if (existingIndex >= 0) {
+    bookmarks.posts.splice(existingIndex, 1);
+    saved = false;
+    showToast("Removed post from bookmarks");
+  } else {
+    bookmarks.posts.unshift(sanitizePostSnapshot(post));
+    saved = true;
+    showToast("Saved post to bookmarks");
+  }
+
+  saveBookmarks();
+  syncBookmarkButtonsInDom();
+  syncViewerBookmarkButton();
+  if (activeTab === "bookmarks" && $("detail").classList.contains("hidden")) {
+    renderBookmarksView();
+  }
+  return saved;
+}
+
+function updateBookmarkCounters() {
+  const total = bookmarks.creators.length + bookmarks.posts.length;
+  const navCount = $("bookmarksNavCount");
+  navCount.textContent = total > 0 ? String(total) : "";
+  navCount.classList.toggle("hidden", total === 0);
+
+  $("bookmarkedCreatorsCount").textContent = String(bookmarks.creators.length);
+  $("bookmarkedPostsCount").textContent = String(bookmarks.posts.length);
+}
+
+function syncBookmarkButtonsInDom() {
+  document.querySelectorAll("[data-bookmark-creator]").forEach((btn) => {
+    const saved = isCreatorBookmarked(btn.dataset.service, btn.dataset.id);
+    btn.classList.toggle("bookmarked", saved);
+    btn.setAttribute("aria-pressed", String(saved));
+    btn.setAttribute("aria-label", saved ? "Remove creator bookmark" : "Bookmark creator");
+    btn.innerHTML = saved
+      ? `${ICONS.bookmarkFilled}${btn.dataset.withLabel ? "<span>Saved</span>" : ""}`
+      : `${ICONS.bookmark}${btn.dataset.withLabel ? "<span>Save creator</span>" : ""}`;
   });
 
+  document.querySelectorAll("[data-bookmark-post]").forEach((btn) => {
+    const key = btn.dataset.bookmarkPost;
+    const saved = bookmarks.posts.some((item) => getPostKey(item) === key);
+    btn.classList.toggle("bookmarked", saved);
+    btn.setAttribute("aria-pressed", String(saved));
+    btn.setAttribute("aria-label", saved ? "Remove post bookmark" : "Bookmark post");
+    btn.innerHTML = saved ? ICONS.bookmarkFilled : ICONS.bookmark;
+  });
+}
+
+/* ==========================================================================
+   API Client with GitHub Pages Static Fallback Support
+   ========================================================================== */
+
+async function fetchJsonFromBase(base, path, useCssAccept = false) {
+  const headers = useCssAccept
+    ? { Accept: "text/css" }
+    : { Accept: "application/json, text/plain" };
+
+  const response = await fetch(base + path, { headers });
   const responseText = await response.text();
   let parsed = null;
   try {
@@ -274,10 +597,171 @@ async function apiGet(path) {
         : `API returned ${response.status}`;
     const error = new Error(detail);
     error.status = response.status;
+    error.isHtml = typeof parsed === "string" && /<!doctype|<html/i.test(parsed);
+    throw error;
+  }
+
+  // Static hosts (e.g. GitHub Pages) can return HTML 200/404 pages for missing /api/v1/* routes.
+  if (typeof parsed === "string" && /<!doctype|<html/i.test(parsed)) {
+    const error = new Error("API proxy not available on this host");
+    error.status = 404;
+    error.isHtml = true;
     throw error;
   }
 
   return parsed;
+}
+
+async function apiGet(path) {
+  try {
+    return await fetchJsonFromBase(apiBase, path, false);
+  } catch (error) {
+    // If same-origin /api/v1 is missing (e.g. static GitHub Pages), try direct Coomer fallback once,
+    // and prompt the user to link their Netlify/Vercel proxy if browser CORS blocks direct access.
+    const missingSameOriginProxy =
+      apiBase === "/api/v1" &&
+      (error.isHtml || error.status === 404 || isStaticGithubPagesHost());
+
+    if (missingSameOriginProxy && !directFallbackAttempted) {
+      directFallbackAttempted = true;
+      try {
+        const directPath = path.startsWith("/creators?") ? "/creators" : path;
+        const directData = await fetchJsonFromBase(
+          `${COOMER_ORIGIN}/api/v1`,
+          directPath,
+          true,
+        );
+        apiBase = `${COOMER_ORIGIN}/api/v1`;
+        return directData;
+      } catch {
+        showApiConfigCard(
+          "Same-origin /api/v1 proxy is unavailable on this static host and the browser blocked direct Coomer requests. Paste your deployed Netlify or Vercel CreatorVault URL below to connect.",
+        );
+        const proxyError = new Error(
+          "No API proxy detected on this static host. Connect your Netlify or Vercel proxy URL above.",
+        );
+        proxyError.status = 0;
+        throw proxyError;
+      }
+    }
+
+    if (missingSameOriginProxy) {
+      showApiConfigCard();
+    }
+
+    throw error;
+  }
+}
+
+/* ==========================================================================
+   Toolbar & Skeleton Helpers
+   ========================================================================== */
+
+function syncSearchClearButton() {
+  $("clearSearch").classList.toggle("hidden", $("search").value.length === 0);
+}
+
+function syncToolbarForView(view, creatorName = "") {
+  const searchInput = $("search");
+  const isBookmarks = view === "bookmarks";
+
+  $("workspaceToolbar").classList.toggle("hidden", isBookmarks);
+  $("heroSection").classList.toggle("hidden", view !== "directory");
+
+  if (view === "detail") {
+    const label = creatorName ? `Search posts by ${creatorName}…` : "Search creator's posts…";
+    searchInput.placeholder = label;
+    searchInput.setAttribute("aria-label", label);
+    $("service").classList.add("hidden");
+    $("sort").classList.add("hidden");
+    $("mediaFilterBar").classList.remove("hidden");
+  } else if (view === "recent") {
+    searchInput.placeholder = "Search recent posts…";
+    searchInput.setAttribute("aria-label", "Search recent posts");
+    $("service").classList.remove("hidden");
+    $("sort").classList.add("hidden");
+    $("mediaFilterBar").classList.remove("hidden");
+  } else if (view === "directory") {
+    searchInput.placeholder = "Search creators…";
+    searchInput.setAttribute("aria-label", "Search creators");
+    $("service").classList.remove("hidden");
+    $("sort").classList.remove("hidden");
+    $("mediaFilterBar").classList.add("hidden");
+  }
+
+  syncSearchClearButton();
+}
+
+function syncNavTabs(tab) {
+  const map = {
+    directory: "creatorsTab",
+    recent: "mediaTab",
+    bookmarks: "bookmarksTab",
+  };
+  for (const [key, id] of Object.entries(map)) {
+    const active = key === tab;
+    $(id).classList.toggle("active", active);
+    if (active) {
+      $(id).setAttribute("aria-current", "page");
+    } else {
+      $(id).removeAttribute("aria-current");
+    }
+  }
+}
+
+function syncMediaTypeButtons() {
+  $("mediaTypeControl")
+    .querySelectorAll("[data-media-type]")
+    .forEach((btn) => {
+      const active = btn.dataset.mediaType === mediaTypeFilter;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+}
+
+function renderCreatorSkeletons(count = 6) {
+  $("creatorGrid").innerHTML = Array.from({ length: count })
+    .map(
+      () => `
+        <div class="skeleton-card skeleton-creator" aria-hidden="true">
+          <div class="skeleton skeleton-avatar"></div>
+          <div class="skeleton-lines">
+            <div class="skeleton skeleton-line med"></div>
+            <div class="skeleton skeleton-line short"></div>
+          </div>
+        </div>
+      `,
+    )
+    .join("");
+}
+
+function renderPostSkeletons(containerId, count = 3) {
+  $(containerId).innerHTML = Array.from({ length: count })
+    .map(
+      () => `
+        <div class="skeleton-card" aria-hidden="true">
+          <div class="skeleton skeleton-thumb"></div>
+          <div class="skeleton-post-meta">
+            <div class="skeleton skeleton-line med"></div>
+            <div class="skeleton skeleton-line short"></div>
+          </div>
+        </div>
+      `,
+    )
+    .join("");
+}
+
+function renderProfileSkeleton() {
+  $("profile").innerHTML = `
+    <div class="skeleton skeleton-banner" aria-hidden="true"></div>
+    <div class="profile-body" aria-hidden="true">
+      <div class="profile-top-row">
+        <div class="skeleton profile-avatar"></div>
+      </div>
+      <div class="skeleton skeleton-line med skeleton-gap"></div>
+      <div class="skeleton skeleton-line short"></div>
+    </div>
+  `;
 }
 
 function updateServiceOptions(services) {
@@ -335,8 +819,12 @@ function bindThumbFallbacks(container) {
 }
 
 function bindCardActivation(element, onActivate) {
-  element.addEventListener("click", onActivate);
+  element.addEventListener("click", (event) => {
+    if (event.target.closest("button, a")) return;
+    onActivate();
+  });
   element.addEventListener("keydown", (event) => {
+    if (event.target.closest("button, a")) return;
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       onActivate();
@@ -344,43 +832,63 @@ function bindCardActivation(element, onActivate) {
   });
 }
 
+/* ==========================================================================
+   Creators Directory
+   ========================================================================== */
+
+function buildCreatorCardHtml(creator) {
+  const name = getCreatorName(creator);
+  const service = getCreatorService(creator);
+  const id = getCreatorId(creator);
+  const iconUrl = getCreatorIconUrl(service, id);
+  const initial = name.slice(0, 1).toUpperCase() || "?";
+  const favCount = Number(creator?.favorited) || 0;
+  const updatedText = creator?.updated ? formatDate(creator.updated) : "";
+  const saved = isCreatorBookmarked(service, id);
+
+  const avatarMarkup = iconUrl
+    ? `<img loading="lazy" referrerpolicy="no-referrer" src="${escapeHtml(iconUrl)}" data-fallback="${escapeHtml(initial)}" alt="">`
+    : escapeHtml(initial);
+
+  const metaParts = [`<span class="meta-service">${escapeHtml(service)}</span>`];
+  if (favCount > 0) {
+    metaParts.push(`<span class="tabular">${favCount.toLocaleString()} favorites</span>`);
+  }
+  if (updatedText) {
+    metaParts.push(`<span>Updated ${escapeHtml(updatedText)}</span>`);
+  }
+
+  return `
+    <article class="card creator" role="button" tabindex="0" data-service="${escapeHtml(service)}" data-id="${escapeHtml(id)}">
+      <div class="avatar">${avatarMarkup}</div>
+      <div class="creator-body">
+        <h3>${escapeHtml(name)}</h3>
+        <div class="meta-row">
+          ${metaParts.join('<span class="meta-sep" aria-hidden="true">·</span>')}
+        </div>
+      </div>
+      <button
+        type="button"
+        class="bookmark-btn ${saved ? "bookmarked" : ""}"
+        data-bookmark-creator="1"
+        data-service="${escapeHtml(service)}"
+        data-id="${escapeHtml(id)}"
+        aria-pressed="${String(saved)}"
+        aria-label="${saved ? "Remove creator bookmark" : "Bookmark creator"}"
+        title="${saved ? "Remove bookmark" : "Save creator"}"
+      >
+        ${saved ? ICONS.bookmarkFilled : ICONS.bookmark}
+      </button>
+    </article>
+  `;
+}
+
 function renderCreatorCards(append = false) {
   const grid = $("creatorGrid");
   const startIndex = append ? grid.children.length : 0;
   const slice = append ? creators.slice(startIndex) : creators;
 
-  const html = slice
-    .map((creator) => {
-      const name = getCreatorName(creator);
-      const service = getCreatorService(creator);
-      const id = getCreatorId(creator);
-      const iconUrl = getCreatorIconUrl(service, id);
-      const initial = name.slice(0, 1).toUpperCase() || "?";
-      const favCount = Number(creator?.favorited) || 0;
-
-      const avatarMarkup = iconUrl
-        ? `<img loading="lazy" referrerpolicy="no-referrer" src="${escapeHtml(iconUrl)}" data-fallback="${escapeHtml(initial)}" alt="">`
-        : escapeHtml(initial);
-
-      const favMarkup =
-        favCount > 0
-          ? `<span class="creator-stat">${ICONS.heart}<span>${favCount.toLocaleString()}</span></span>`
-          : "";
-
-      return `
-        <article class="card creator" role="button" tabindex="0" data-service="${escapeHtml(service)}" data-id="${escapeHtml(id)}">
-          <div class="avatar">${avatarMarkup}</div>
-          <div class="creator-body">
-            <h3>${escapeHtml(name)}</h3>
-            <div class="creator-meta">
-              <span class="pill">${escapeHtml(service)}</span>
-              ${favMarkup}
-            </div>
-          </div>
-        </article>
-      `;
-    })
-    .join("");
+  const html = slice.map(buildCreatorCardHtml).join("");
 
   if (append) {
     grid.insertAdjacentHTML("beforeend", html);
@@ -391,15 +899,23 @@ function renderCreatorCards(append = false) {
   bindAvatarFallbacks(grid);
 
   const newCards = [...grid.querySelectorAll(".creator")].slice(startIndex);
-  newCards.forEach((element) => {
+  newCards.forEach((element, idx) => {
+    const creator = slice[idx];
     bindCardActivation(element, () => {
-      openCreator(element.dataset.service, element.dataset.id, "directory");
+      openCreator(element.dataset.service, element.dataset.id, "directory", creator);
     });
+    const bmBtn = element.querySelector("[data-bookmark-creator]");
+    if (bmBtn && creator) {
+      bmBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        toggleCreatorBookmark(creator);
+      });
+    }
   });
 
   $("creatorCount").textContent =
     creatorTotal > creators.length
-      ? `${creators.length.toLocaleString()} of ${creatorTotal.toLocaleString()} creators`
+      ? `${creators.length.toLocaleString()} of ${creatorTotal.toLocaleString()}`
       : `${creators.length.toLocaleString()} shown`;
 
   $("creatorEmpty").classList.toggle("hidden", creators.length > 0);
@@ -457,6 +973,9 @@ async function loadCreators({ reset = true } = {}) {
     creatorOffset = 0;
     creators = [];
     hasMoreCreators = false;
+    $("creatorEmpty").classList.add("hidden");
+    $("moreCreators").classList.add("hidden");
+    renderCreatorSkeletons(6);
   }
 
   isLoadingCreators = true;
@@ -511,62 +1030,151 @@ async function loadCreators({ reset = true } = {}) {
     setStatus(`Could not load creators: ${error.message}`);
     if (reset) {
       $("creatorGrid").innerHTML = "";
+      $("creatorEmpty").textContent = "Unable to load creators right now.";
       $("creatorEmpty").classList.remove("hidden");
       $("moreCreators").classList.add("hidden");
     }
   }
 }
 
+/* ==========================================================================
+   Post Card Rendering (Shared across Creator Posts, Recent Media, Bookmarks)
+   ========================================================================== */
+
 function buildPostCardHtml(post, index, { showService = false } = {}) {
   const preview = getPostPreviewInfo(post);
-  const cleanTitle = truncateText(
-    stripHtmlToText(post.title) || stripHtmlToText(post.substring || post.content) || `Post ${index + 1}`,
-    120,
-  );
+  const isTextOnly = preview.count === 0;
+  const rawTitle = stripHtmlToText(post.title);
+  const rawBody = stripHtmlToText(post.content || post.substring || "");
+  const saved = isPostBookmarked(post);
+  const postKey = getPostKey(post);
 
-  let mediaMarkup;
-  if (preview.thumbUrl) {
-    mediaMarkup = `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" src="${escapeHtml(preview.thumbUrl)}" data-fallback="${escapeHtml(preview.fallbackUrl)}" alt="">`;
-  } else if (preview.hasVideo) {
-    mediaMarkup = `<div class="thumb-placeholder">${ICONS.video}<span>Video attachment</span></div>`;
-  } else if (preview.count > 0) {
-    mediaMarkup = `<div class="thumb-placeholder">${ICONS.file}<span>Attached file</span></div>`;
-  } else {
-    mediaMarkup = `<div class="thumb-placeholder">${ICONS.file}<span>Text post</span></div>`;
-  }
+  let thumbSection = "";
+  if (!isTextOnly) {
+    let mediaMarkup;
+    if (preview.thumbUrl) {
+      mediaMarkup = `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" src="${escapeHtml(preview.thumbUrl)}" data-fallback="${escapeHtml(preview.fallbackUrl)}" alt="">`;
+    } else if (preview.hasVideo) {
+      mediaMarkup = `<div class="thumb-placeholder">${ICONS.video}<span>Video attachment</span></div>`;
+    } else {
+      mediaMarkup = `<div class="thumb-placeholder">${ICONS.file}<span>Attached file</span></div>`;
+    }
 
-  let badgeMarkup = "";
-  if (preview.count > 0) {
     const icon = preview.hasVideo ? ICONS.video : ICONS.image;
-    const label = preview.count > 1 ? `${preview.count} files` : preview.hasVideo ? "Video" : "Image";
-    badgeMarkup = `<span class="media-badge">${icon}<span>${escapeHtml(label)}</span></span>`;
-  }
+    const label =
+      preview.count > 1
+        ? `${preview.count} files`
+        : preview.hasVideo
+          ? "Video"
+          : "Image";
+    const overlayMarkup = `<span class="media-overlay-indicator">${icon}<span>${escapeHtml(label)}</span></span>`;
 
-  const subLeft = showService
-    ? `<span class="pill">${escapeHtml(post.service || "unknown")}</span>`
-    : `<small>${escapeHtml(formatDate(post.published || post.added))}</small>`;
-  const subRight = showService
-    ? `<small>${escapeHtml(formatDate(post.published || post.added))}</small>`
-    : "";
-
-  return `
-    <article class="card media" role="button" tabindex="0" data-index="${index}">
+    thumbSection = `
       <div class="thumb-wrap">
         ${mediaMarkup}
-        ${badgeMarkup}
+        ${overlayMarkup}
       </div>
-      <div class="meta">
+    `;
+  }
+
+  let contentMarkup;
+  if (isTextOnly) {
+    const cleanTitle = rawTitle ? truncateText(rawTitle, 140) : "";
+    const normalizedTitlePrefix = rawTitle.replace(/\.{2,}$|…$/, "").trim().toLowerCase();
+    const bodyDuplicatesTitle =
+      !rawBody ||
+      (normalizedTitlePrefix.length > 0 &&
+        rawBody.toLowerCase() === normalizedTitlePrefix);
+    const bodyStartsWithTitle =
+      rawTitle &&
+      rawBody &&
+      normalizedTitlePrefix.length > 0 &&
+      rawBody.toLowerCase().startsWith(normalizedTitlePrefix) &&
+      rawBody.length > rawTitle.length;
+
+    if (bodyStartsWithTitle) {
+      contentMarkup = `<p class="text-post-body">${escapeHtml(truncateText(rawBody, 600))}</p>`;
+    } else if (cleanTitle && !bodyDuplicatesTitle) {
+      contentMarkup = `
         <strong>${escapeHtml(cleanTitle)}</strong>
-        <div class="meta-sub">
-          ${subLeft}
-          ${subRight}
+        <p class="text-post-body">${escapeHtml(truncateText(rawBody, 500))}</p>
+      `;
+    } else if (rawBody) {
+      contentMarkup = `<p class="text-post-body">${escapeHtml(truncateText(rawBody, 600))}</p>`;
+    } else {
+      contentMarkup = `<strong>${escapeHtml(cleanTitle || `Post ${index + 1}`)}</strong>`;
+    }
+  } else {
+    const cleanTitle = truncateText(rawTitle || rawBody || `Post ${index + 1}`, 130);
+    contentMarkup = `<strong>${escapeHtml(cleanTitle)}</strong>`;
+  }
+
+  const metaParts = [];
+  if (showService && post.service) {
+    metaParts.push(`<span class="meta-service">${escapeHtml(post.service)}</span>`);
+  }
+  const dateText = formatDate(post.published || post.added);
+  if (dateText) {
+    metaParts.push(`<span>${escapeHtml(dateText)}</span>`);
+  }
+  if (preview.count > 0) {
+    const fileLabel = preview.count === 1 ? "1 file" : `${preview.count} files`;
+    metaParts.push(`<span class="tabular">${fileLabel}</span>`);
+  } else {
+    metaParts.push("<span>Text post</span>");
+  }
+
+  return `
+    <article class="card media ${isTextOnly ? "text-post" : ""}" role="button" tabindex="0" data-index="${index}">
+      ${thumbSection}
+      <div class="media-body">
+        <div class="media-text">
+          ${contentMarkup}
+          <div class="meta-row">
+            ${metaParts.join('<span class="meta-sep" aria-hidden="true">·</span>')}
+          </div>
         </div>
+        <button
+          type="button"
+          class="bookmark-btn ${saved ? "bookmarked" : ""}"
+          data-bookmark-post="${escapeHtml(postKey)}"
+          aria-pressed="${String(saved)}"
+          aria-label="${saved ? "Remove post bookmark" : "Bookmark post"}"
+          title="${saved ? "Remove bookmark" : "Save post"}"
+        >
+          ${saved ? ICONS.bookmarkFilled : ICONS.bookmark}
+        </button>
       </div>
     </article>
   `;
 }
 
-async function openCreator(service, id, fromTab = activeTab) {
+function wirePostGrid(gridElement, visiblePosts, allowOpenCreator) {
+  bindThumbFallbacks(gridElement);
+
+  gridElement.querySelectorAll(".media").forEach((element, idx) => {
+    const post = visiblePosts[idx];
+    if (!post) return;
+
+    bindCardActivation(element, () => {
+      openLightbox(visiblePosts, idx, allowOpenCreator);
+    });
+
+    const bmBtn = element.querySelector("[data-bookmark-post]");
+    if (bmBtn) {
+      bmBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        togglePostBookmark(post);
+      });
+    }
+  });
+}
+
+/* ==========================================================================
+   Creator Profile & Posts View
+   ========================================================================== */
+
+async function openCreator(service, id, fromTab = activeTab, creatorHint = null) {
   if (!service || !id) return;
 
   if ($("detail").classList.contains("hidden")) {
@@ -575,20 +1183,29 @@ async function openCreator(service, id, fromTab = activeTab) {
   clearTimeout(searchDebounceTimer);
   $("search").value = "";
 
-  returnTab = fromTab === "recent" ? "recent" : "directory";
+  returnTab = fromTab === "recent" ? "recent" : fromTab === "bookmarks" ? "bookmarks" : "directory";
   $("backLabel").textContent =
-    returnTab === "recent" ? "Back to recent media" : "Back to creators";
+    returnTab === "recent"
+      ? "Back to recent media"
+      : returnTab === "bookmarks"
+        ? "Back to bookmarks"
+        : "Back to creators";
 
   const requestId = ++creatorRequestId;
   postRequestId += 1;
   isLoadingPosts = false;
   hasMorePosts = true;
-  selectedCreator = { service, id };
+  selectedCreator = {
+    service,
+    id,
+    name: creatorHint?.name || id,
+    favorited: Number(creatorHint?.favorited) || 0,
+  };
+  selectedProfileData = null;
   selectedProfilePostCount = null;
   postOffset = 0;
   posts = [];
 
-  $("postGrid").innerHTML = "";
   $("postCount").textContent = "";
   $("postEmpty").classList.add("hidden");
   $("more").textContent = "Load more posts";
@@ -596,11 +1213,13 @@ async function openCreator(service, id, fromTab = activeTab) {
 
   $("directory").classList.add("hidden");
   $("recent").classList.add("hidden");
+  $("bookmarks").classList.add("hidden");
   $("detail").classList.remove("hidden");
-  syncToolbarForView("detail");
-
-  $("profile").innerHTML = '<div class="avatar">…</div><div>Loading profile…</div>';
+  syncToolbarForView("detail", creatorHint?.name || "");
+  renderProfileSkeleton();
+  renderPostSkeletons("postGrid", 3);
   setStatus("Loading creator profile…");
+  window.scrollTo({ top: 0, behavior: "instant" });
 
   try {
     const profile = await apiGet(
@@ -608,38 +1227,92 @@ async function openCreator(service, id, fromTab = activeTab) {
     );
     if (requestId !== creatorRequestId) return;
 
-    const displayName = profile?.name || id;
+    selectedProfileData = profile;
+    const displayName = profile?.name || creatorHint?.name || id;
+    selectedCreator = {
+      service,
+      id,
+      name: displayName,
+      favorited: Number(creatorHint?.favorited || profile?.favorited) || 0,
+    };
+
     syncToolbarForView("detail", displayName);
+
     const initial = String(displayName).slice(0, 1).toUpperCase() || "?";
     const iconUrl = getCreatorIconUrl(service, id);
+    const bannerUrl = getCreatorBannerUrl(service, id);
     const postCount = Number(profile?.post_count);
     selectedProfilePostCount = Number.isFinite(postCount) && postCount >= 0 ? postCount : null;
 
-    const countText =
-      selectedProfilePostCount !== null
-        ? `<span class="muted">${selectedProfilePostCount.toLocaleString()} total posts</span>`
-        : "";
+    const saved = isCreatorBookmarked(service, id);
+    const statsParts = [`<span class="meta-service">${escapeHtml(service)}</span>`];
+    if (selectedProfilePostCount !== null) {
+      statsParts.push(
+        `<span class="tabular">${selectedProfilePostCount.toLocaleString()} posts</span>`,
+      );
+    }
+    if (selectedCreator.favorited > 0) {
+      statsParts.push(
+        `<span class="tabular">${selectedCreator.favorited.toLocaleString()} favorites</span>`,
+      );
+    }
+    const updatedDate = formatDate(profile?.updated || profile?.indexed);
+    if (updatedDate) {
+      statsParts.push(`<span>Updated ${escapeHtml(updatedDate)}</span>`);
+    }
+
     const description = stripHtmlToText(profile?.description || "");
 
     $("profile").innerHTML = `
-      <div class="avatar">
-        <img loading="lazy" referrerpolicy="no-referrer" src="${escapeHtml(iconUrl)}" data-fallback="${escapeHtml(initial)}" alt="">
+      <div class="profile-banner">
+        <img loading="eager" referrerpolicy="no-referrer" src="${escapeHtml(bannerUrl)}" alt="">
       </div>
-      <div>
-        <h2>${escapeHtml(displayName)}</h2>
-        <div class="profile-meta">
-          <span class="pill">${escapeHtml(service)}</span>
-          ${countText}
+      <div class="profile-body">
+        <div class="profile-top-row">
+          <div class="avatar profile-avatar">
+            <img loading="eager" referrerpolicy="no-referrer" src="${escapeHtml(iconUrl)}" data-fallback="${escapeHtml(initial)}" alt="">
+          </div>
+          <button
+            id="profileBookmarkBtn"
+            type="button"
+            class="icon-btn ${saved ? "bookmarked" : ""}"
+            data-bookmark-creator="1"
+            data-with-label="1"
+            data-service="${escapeHtml(service)}"
+            data-id="${escapeHtml(id)}"
+            aria-pressed="${String(saved)}"
+          >
+            ${saved ? ICONS.bookmarkFilled : ICONS.bookmark}
+            <span>${saved ? "Saved" : "Save creator"}</span>
+          </button>
         </div>
-        ${description ? `<div class="muted">${escapeHtml(description)}</div>` : ""}
+        <h2>${escapeHtml(displayName)}</h2>
+        <div class="meta-row">
+          ${statsParts.join('<span class="meta-sep" aria-hidden="true">·</span>')}
+        </div>
+        ${description ? `<p class="profile-desc">${escapeHtml(description)}</p>` : ""}
       </div>
     `;
+
+    const bannerImg = $("profile").querySelector(".profile-banner img");
+    if (bannerImg) {
+      bannerImg.addEventListener("error", () => bannerImg.remove(), { once: true });
+    }
     bindAvatarFallbacks($("profile"));
+    $("profileBookmarkBtn").addEventListener("click", () => {
+      toggleCreatorBookmark(selectedCreator);
+    });
 
     await loadPosts(true, requestId);
   } catch (error) {
     if (requestId !== creatorRequestId) return;
-    $("profile").innerHTML = `<div>Creator profile unavailable: ${escapeHtml(error.message)}</div>`;
+    $("profile").innerHTML = `
+      <div class="profile-body profile-error">
+        <strong>Creator profile unavailable</strong>
+        <p class="muted">${escapeHtml(error.message)}</p>
+      </div>
+    `;
+    $("postGrid").innerHTML = "";
     setStatus(`Could not load profile: ${error.message}`);
   }
 }
@@ -657,6 +1330,8 @@ async function loadPosts(reset = false, expectedCreatorRequest = creatorRequestI
     postOffset = 0;
     posts = [];
     hasMorePosts = true;
+    $("postEmpty").classList.add("hidden");
+    renderPostSkeletons("postGrid", 3);
   }
 
   isLoadingPosts = true;
@@ -665,7 +1340,7 @@ async function loadPosts(reset = false, expectedCreatorRequest = creatorRequestI
     query
       ? reset
         ? `Searching posts for "${query}"…`
-        : `Loading more matching posts…`
+        : "Loading more matching posts…"
       : reset
         ? "Loading posts…"
         : "Loading more posts…",
@@ -691,14 +1366,6 @@ async function loadPosts(reset = false, expectedCreatorRequest = creatorRequestI
         posts.length < selectedProfilePostCount);
 
     renderPosts();
-    $("postCount").textContent =
-      !query && selectedProfilePostCount !== null
-        ? `${posts.length.toLocaleString()} of ${selectedProfilePostCount.toLocaleString()} posts`
-        : `${posts.length.toLocaleString()} ${query ? "matching " : ""}posts`;
-    $("postEmpty").textContent = query
-      ? `No posts match "${query}".`
-      : "No posts found for this creator.";
-    $("postEmpty").classList.toggle("hidden", posts.length > 0);
     $("more").textContent = hasMorePosts ? "Load more posts" : "No more posts";
     setStatus(
       query
@@ -708,12 +1375,12 @@ async function loadPosts(reset = false, expectedCreatorRequest = creatorRequestI
   } catch (error) {
     if (requestId !== postRequestId || expectedCreatorRequest !== creatorRequestId) return;
 
-    // Coomer returns 400 when offset equals/exceeds exact multiple-of-50 post counts.
     if (error.status === 400 && /bigger than total count/i.test(error.message)) {
       hasMorePosts = false;
       $("more").textContent = "No more posts";
       setStatus(`Loaded all ${posts.length.toLocaleString()} posts.`);
     } else {
+      if (reset) $("postGrid").innerHTML = "";
       setStatus(`Could not load posts: ${error.message}`);
     }
   } finally {
@@ -725,141 +1392,104 @@ async function loadPosts(reset = false, expectedCreatorRequest = creatorRequestI
 }
 
 function renderPosts() {
-  $("postGrid").innerHTML = posts
-    .map((post, index) => buildPostCardHtml(post, index))
+  const query = $("search").value.trim();
+  const visible = posts.filter((post) => matchesMediaTypeFilter(post));
+
+  $("postGrid").innerHTML = visible
+    .map((post, index) => buildPostCardHtml(post, index, { showService: false }))
     .join("");
 
-  bindThumbFallbacks($("postGrid"));
+  wirePostGrid($("postGrid"), visible, false);
 
-  $("postGrid").querySelectorAll(".media").forEach((element) => {
-    bindCardActivation(element, () => showPost(posts[Number(element.dataset.index)], false));
-  });
-}
-
-function renderViewerMedia(files) {
-  if (!files.length) {
-    $("viewerContent").innerHTML = "<p class=\"muted\">No attached media found for this post.</p>";
-    return;
+  if (mediaTypeFilter !== "all") {
+    $("postCount").textContent = `${visible.length.toLocaleString()} ${mediaTypeFilter} in ${posts.length.toLocaleString()} loaded`;
+    $("mediaFilterSummary").textContent = `${visible.length.toLocaleString()} shown`;
+  } else {
+    $("postCount").textContent =
+      !query && selectedProfilePostCount !== null
+        ? `${posts.length.toLocaleString()} of ${selectedProfilePostCount.toLocaleString()} posts`
+        : `${posts.length.toLocaleString()} ${query ? "matching " : ""}posts`;
+    $("mediaFilterSummary").textContent = "";
   }
 
-  $("viewerContent").innerHTML = files
-    .map((item) => {
-      if (item.isVideo) {
-        return `<video controls playsinline preload="metadata" referrerpolicy="no-referrer" src="${escapeHtml(item.url)}"></video>`;
-      }
-      return `<img loading="lazy" referrerpolicy="no-referrer" src="${escapeHtml(item.url)}" alt="">`;
-    })
-    .join("");
-}
-
-function mergeDetailedPostFiles(basePost, detailData) {
-  const detailedPost = detailData?.post || basePost;
-  const serverMap = new Map();
-
-  for (const collection of [detailData?.previews, detailData?.attachments, detailData?.videos]) {
-    if (!Array.isArray(collection)) continue;
-    for (const item of collection) {
-      if (item?.path && item?.server && isSafeHttpUrl(item.server)) {
-        serverMap.set(item.path, item.server);
-      }
+  const emptyEl = $("postEmpty");
+  if (visible.length === 0) {
+    emptyEl.classList.remove("hidden");
+    if (posts.length > 0 && mediaTypeFilter !== "all") {
+      emptyEl.innerHTML = `
+        <span>No ${escapeHtml(mediaTypeFilter)} in the ${posts.length.toLocaleString()} loaded posts.</span>
+        <div class="empty-actions">
+          <button type="button" data-reset-media-filter="1">Show all media</button>
+          ${hasMorePosts ? '<button type="button" class="primary" data-load-more-posts="1">Load next 50 posts</button>' : ""}
+        </div>
+      `;
+      emptyEl
+        .querySelector("[data-reset-media-filter]")
+        ?.addEventListener("click", () => setMediaTypeFilter("all"));
+      emptyEl
+        .querySelector("[data-load-more-posts]")
+        ?.addEventListener("click", () => loadPosts(false));
+    } else {
+      emptyEl.textContent = query
+        ? `No posts match "${query}".`
+        : "No posts found for this creator.";
     }
-  }
-
-  const rawFiles = [
-    ...(detailedPost?.file && typeof detailedPost.file === "object" ? [detailedPost.file] : []),
-    ...(Array.isArray(detailedPost?.attachments) ? detailedPost.attachments : []),
-  ];
-
-  const seen = new Set();
-  const files = [];
-  for (const file of rawFiles) {
-    const rawPath = extractRawFilePath(file);
-    const server = rawPath ? serverMap.get(rawPath) || "" : "";
-    const url = getFileUrl(file, server);
-    if (!url) continue;
-    const key = rawPath || url;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    files.push({
-      file,
-      url,
-      isVideo: isVideoUrl(url),
-    });
-  }
-
-  return files;
-}
-
-async function showPost(post, allowOpenCreator = false) {
-  if (!post) return;
-
-  const requestId = ++viewerRequestId;
-  viewerReturnFocus = document.activeElement;
-  viewerPostCreator =
-    allowOpenCreator && post.service && post.user
-      ? { service: String(post.service), id: String(post.user) }
-      : null;
-
-  $("viewerCreatorBtn").classList.toggle("hidden", !viewerPostCreator);
-
-  const initialFiles = getPostFiles(post);
-  const titleText = stripHtmlToText(post.title) || "Post media";
-  const initialBody = stripHtmlToText(post.content || post.substring || "");
-
-  $("viewerTitle").textContent = truncateText(titleText, 120);
-  $("viewerInfo").textContent = initialBody;
-  renderViewerMedia(initialFiles);
-
-  $("viewer").classList.remove("hidden");
-  $("closeViewer").focus();
-
-  // Enrich with full post content and exact media CDN servers when available.
-  if (post.service && post.user && post.id) {
-    try {
-      const detail = await apiGet(
-        `/${encodeURIComponent(post.service)}/user/${encodeURIComponent(post.user)}/post/${encodeURIComponent(post.id)}`,
-      );
-      if (requestId !== viewerRequestId || $("viewer").classList.contains("hidden")) return;
-
-      const fullPost = detail?.post;
-      const fullText = stripHtmlToText(fullPost?.content || "");
-      if (fullText) {
-        $("viewerInfo").textContent = fullText;
-      }
-
-      const detailedFiles = mergeDetailedPostFiles(post, detail);
-      if (detailedFiles.length && detailedFiles.length !== initialFiles.length) {
-        renderViewerMedia(detailedFiles);
-      }
-    } catch {
-      // Keep the already rendered preview media if single-post enrichment fails.
-    }
+  } else {
+    emptyEl.classList.add("hidden");
   }
 }
+
+/* ==========================================================================
+   Recent Media View
+   ========================================================================== */
 
 function renderRecentMedia() {
   const selectedService = $("service").value.toLowerCase();
-  const visibleEntries = recentPosts
-    .map((post, index) => ({ post, index }))
-    .filter(
-      ({ post }) =>
-        !selectedService || String(post.service || "").toLowerCase() === selectedService,
-    );
+  const visible = recentPosts.filter((post) => {
+    const matchesService =
+      !selectedService || String(post.service || "").toLowerCase() === selectedService;
+    return matchesService && matchesMediaTypeFilter(post);
+  });
 
-  $("mediaGrid").innerHTML = visibleEntries
-    .map(({ post, index }) => buildPostCardHtml(post, index, { showService: true }))
+  $("mediaGrid").innerHTML = visible
+    .map((post, index) => buildPostCardHtml(post, index, { showService: true }))
     .join("");
 
-  bindThumbFallbacks($("mediaGrid"));
+  wirePostGrid($("mediaGrid"), visible, true);
 
-  $("mediaCount").textContent = `${visibleEntries.length.toLocaleString()} posts`;
-  $("mediaEmpty").classList.toggle("hidden", visibleEntries.length > 0);
+  $("mediaCount").textContent =
+    mediaTypeFilter !== "all" || selectedService
+      ? `${visible.length.toLocaleString()} of ${recentPosts.length.toLocaleString()} loaded`
+      : `${visible.length.toLocaleString()} posts`;
+  $("mediaFilterSummary").textContent =
+    mediaTypeFilter !== "all" ? `${visible.length.toLocaleString()} shown` : "";
+
+  const emptyEl = $("mediaEmpty");
+  if (visible.length === 0) {
+    emptyEl.classList.remove("hidden");
+    if (recentPosts.length > 0 && mediaTypeFilter !== "all") {
+      emptyEl.innerHTML = `
+        <span>No ${escapeHtml(mediaTypeFilter)} in the ${recentPosts.length.toLocaleString()} loaded posts.</span>
+        <div class="empty-actions">
+          <button type="button" data-reset-media-filter="1">Show all media</button>
+          ${hasMoreRecent ? '<button type="button" class="primary" data-load-more-recent="1">Load next 50 posts</button>' : ""}
+        </div>
+      `;
+      emptyEl
+        .querySelector("[data-reset-media-filter]")
+        ?.addEventListener("click", () => setMediaTypeFilter("all"));
+      emptyEl
+        .querySelector("[data-load-more-recent]")
+        ?.addEventListener("click", () => loadRecentMedia({ reset: false }));
+    } else {
+      emptyEl.textContent = "No recent media matches your filter.";
+    }
+  } else {
+    emptyEl.classList.add("hidden");
+  }
+
   $("moreRecent").classList.toggle("hidden", !hasMoreRecent);
   $("moreRecent").disabled = isLoadingRecent || !hasMoreRecent;
-
-  $("mediaGrid").querySelectorAll(".media").forEach((element) => {
-    bindCardActivation(element, () => showPost(recentPosts[Number(element.dataset.index)], true));
-  });
 }
 
 async function loadRecentMedia({ reset = true } = {}) {
@@ -870,6 +1500,9 @@ async function loadRecentMedia({ reset = true } = {}) {
     recentOffset = 0;
     recentPosts = [];
     hasMoreRecent = true;
+    $("mediaEmpty").classList.add("hidden");
+    $("moreRecent").classList.add("hidden");
+    renderPostSkeletons("mediaGrid", 3);
   }
 
   isLoadingRecent = true;
@@ -909,8 +1542,385 @@ async function loadRecentMedia({ reset = true } = {}) {
       $("moreRecent").classList.add("hidden");
       setStatus(`Loaded all ${recentPosts.length.toLocaleString()} recent posts.`);
     } else {
+      if (reset) $("mediaGrid").innerHTML = "";
       setStatus(`Could not load recent posts: ${error.message}`);
     }
+  }
+}
+
+/* ==========================================================================
+   Bookmarks View
+   ========================================================================== */
+
+function renderBookmarksView() {
+  $("bookmarksSubControl")
+    .querySelectorAll("[data-bookmark-tab]")
+    .forEach((btn) => {
+      const active = btn.dataset.bookmarkTab === bookmarksSubTab;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+
+  const grid = $("bookmarksGrid");
+  const emptyEl = $("bookmarksEmpty");
+
+  if (bookmarksSubTab === "creators") {
+    const list = bookmarks.creators;
+    if (!list.length) {
+      grid.innerHTML = "";
+      emptyEl.classList.remove("hidden");
+      emptyEl.innerHTML = `
+        <span>No saved creators yet. Click the bookmark icon on any creator to save them here.</span>
+        <div class="empty-actions">
+          <button type="button" id="goExploreCreators">Browse creators</button>
+        </div>
+      `;
+      $("goExploreCreators")?.addEventListener("click", showCreatorsView);
+      setStatus("No bookmarked creators yet.");
+      return;
+    }
+
+    emptyEl.classList.add("hidden");
+    grid.innerHTML = list.map(buildCreatorCardHtml).join("");
+    bindAvatarFallbacks(grid);
+
+    grid.querySelectorAll(".creator").forEach((element, idx) => {
+      const creator = list[idx];
+      bindCardActivation(element, () => {
+        openCreator(creator.service, creator.id, "bookmarks", creator);
+      });
+      element.querySelector("[data-bookmark-creator]")?.addEventListener("click", (event) => {
+        event.stopPropagation();
+        toggleCreatorBookmark(creator);
+      });
+    });
+
+    setStatus(`Showing ${list.length.toLocaleString()} bookmarked creators.`);
+    return;
+  }
+
+  // Bookmarked posts sub-tab
+  const list = bookmarks.posts;
+  if (!list.length) {
+    grid.innerHTML = "";
+    emptyEl.classList.remove("hidden");
+    emptyEl.innerHTML = `
+      <span>No saved posts yet. Click the bookmark icon on any post or inside the media viewer.</span>
+      <div class="empty-actions">
+        <button type="button" id="goExploreRecent">Browse recent media</button>
+      </div>
+    `;
+    $("goExploreRecent")?.addEventListener("click", showRecentView);
+    setStatus("No bookmarked posts yet.");
+    return;
+  }
+
+  emptyEl.classList.add("hidden");
+  grid.innerHTML = list
+    .map((post, index) => buildPostCardHtml(post, index, { showService: true }))
+    .join("");
+  wirePostGrid(grid, list, true);
+  setStatus(`Showing ${list.length.toLocaleString()} bookmarked posts.`);
+}
+
+/* ==========================================================================
+   Rich Lightbox Viewer (Slides, Filmstrip, Post Prev/Next, Zoom, Keyboard)
+   ========================================================================== */
+
+function stopActiveViewerVideos() {
+  $("viewerContent").querySelectorAll("video").forEach((video) => {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+  });
+}
+
+function syncViewerBookmarkButton() {
+  const btn = $("viewerBookmarkBtn");
+  const post = viewerActivePost;
+  if (!post?.id) {
+    btn.classList.add("hidden");
+    return;
+  }
+  btn.classList.remove("hidden");
+  const saved = isPostBookmarked(post);
+  btn.classList.toggle("bookmarked", saved);
+  btn.setAttribute("aria-pressed", String(saved));
+  btn.innerHTML = `${saved ? ICONS.bookmarkFilled : ICONS.bookmark}<span class="action-label">${saved ? "Saved" : "Save"}</span>`;
+}
+
+function renderActiveViewerSlide() {
+  stopActiveViewerVideos();
+  viewerZoomed = false;
+
+  const totalSlides = viewerFiles.length;
+  const current = viewerFiles[viewerSlideIndex];
+
+  $("viewerCounter").textContent =
+    totalSlides > 1 ? `${viewerSlideIndex + 1} / ${totalSlides}` : "";
+
+  $("prevSlideBtn").classList.toggle("hidden", totalSlides <= 1);
+  $("nextSlideBtn").classList.toggle("hidden", totalSlides <= 1);
+  $("prevSlideBtn").disabled = viewerSlideIndex <= 0;
+  $("nextSlideBtn").disabled = viewerSlideIndex >= totalSlides - 1;
+
+  const stage = $("viewer").querySelector(".viewer-stage");
+  const viewerBox = $("viewer").querySelector(".viewerbox");
+
+  if (!current) {
+    stage?.classList.add("hidden");
+    viewerBox?.classList.add("is-text-only");
+    $("viewerContent").innerHTML = "";
+    $("viewerZoomBtn").classList.add("hidden");
+    $("viewerDownloadLink").classList.add("hidden");
+    $("viewerInfo").classList.add("text-only");
+    if (!$("viewerInfo").textContent.trim()) {
+      $("viewerInfo").textContent = "No text or media content available for this post.";
+    }
+    $("viewerInfo").classList.remove("hidden");
+    return;
+  }
+
+  stage?.classList.remove("hidden");
+  viewerBox?.classList.remove("is-text-only");
+  $("viewerInfo").classList.remove("text-only");
+  $("viewerInfo").classList.toggle("hidden", !$("viewerInfo").textContent.trim());
+
+  if (isSafeHttpUrl(current.url)) {
+    $("viewerDownloadLink").href = current.url;
+    $("viewerDownloadLink").classList.remove("hidden");
+  } else {
+    $("viewerDownloadLink").classList.add("hidden");
+  }
+
+  if (current.isVideo) {
+    $("viewerZoomBtn").classList.add("hidden");
+    $("viewerContent").innerHTML = `<video controls playsinline preload="metadata" referrerpolicy="no-referrer" src="${escapeHtml(current.url)}"></video>`;
+  } else {
+    $("viewerZoomBtn").classList.remove("hidden");
+    $("viewerContent").innerHTML = `<img referrerpolicy="no-referrer" src="${escapeHtml(current.url)}" alt="">`;
+    const img = $("viewerContent").querySelector("img");
+    if (img) {
+      img.addEventListener("click", toggleViewerZoom);
+    }
+  }
+
+  // Highlight active thumbnail in filmstrip
+  $("viewerFilmstrip")
+    .querySelectorAll(".film-thumb")
+    .forEach((btn, idx) => {
+      const active = idx === viewerSlideIndex;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-current", active ? "true" : "false");
+      if (active) {
+        btn.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    });
+}
+
+function renderViewerFilmstrip() {
+  const strip = $("viewerFilmstrip");
+  if (viewerFiles.length <= 1) {
+    strip.classList.add("hidden");
+    strip.innerHTML = "";
+    return;
+  }
+
+  strip.classList.remove("hidden");
+  strip.innerHTML = viewerFiles
+    .map((item, idx) => {
+      const thumbContent = item.isVideo
+        ? ICONS.video
+        : `<img loading="lazy" referrerpolicy="no-referrer" src="${escapeHtml(item.thumbUrl || item.url)}" alt="">`;
+      return `
+        <button type="button" class="film-thumb ${idx === viewerSlideIndex ? "active" : ""}" data-slide-index="${idx}" aria-label="View file ${idx + 1} of ${viewerFiles.length}">
+          ${thumbContent}
+        </button>
+      `;
+    })
+    .join("");
+
+  strip.querySelectorAll(".film-thumb").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.slideIndex);
+      if (Number.isInteger(idx) && idx >= 0 && idx < viewerFiles.length) {
+        viewerSlideIndex = idx;
+        renderActiveViewerSlide();
+      }
+    });
+  });
+}
+
+function toggleViewerZoom() {
+  const img = $("viewerContent").querySelector("img");
+  if (!img) return;
+  viewerZoomed = !viewerZoomed;
+  img.classList.toggle("zoomed", viewerZoomed);
+  $("viewerZoomBtn").setAttribute("aria-pressed", String(viewerZoomed));
+}
+
+function mergeDetailedPostFiles(basePost, detailData) {
+  const detailedPost = detailData?.post || basePost;
+  const serverMap = new Map();
+
+  for (const collection of [detailData?.previews, detailData?.attachments, detailData?.videos]) {
+    if (!Array.isArray(collection)) continue;
+    for (const item of collection) {
+      if (item?.path && item?.server && isSafeHttpUrl(item.server)) {
+        serverMap.set(item.path, item.server);
+      }
+    }
+  }
+
+  const rawFiles = [
+    ...(detailedPost?.file && typeof detailedPost.file === "object" ? [detailedPost.file] : []),
+    ...(Array.isArray(detailedPost?.attachments) ? detailedPost.attachments : []),
+  ];
+
+  const seen = new Set();
+  const files = [];
+  for (const file of rawFiles) {
+    const rawPath = extractRawFilePath(file);
+    const server = rawPath ? serverMap.get(rawPath) || "" : "";
+    const url = getFileUrl(file, server);
+    if (!url) continue;
+    const key = rawPath || url;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const video = isVideoUrl(url);
+    files.push({
+      file,
+      url,
+      isVideo: video,
+      isImage: !video && isImageUrl(url),
+      thumbUrl: !video ? getThumbnailUrl(file) : "",
+    });
+  }
+
+  return files;
+}
+
+async function loadPostIntoLightbox(post) {
+  if (!post) return;
+
+  const requestId = ++viewerRequestId;
+  viewerActivePost = post;
+  viewerFiles = getPostFiles(post);
+  viewerSlideIndex = 0;
+
+  const titleText =
+    stripHtmlToText(post.title) || (viewerFiles.length ? "Post media" : "Text post");
+  const initialBody = stripHtmlToText(post.content || post.substring || "");
+
+  $("viewerTitle").textContent = truncateText(titleText, 120);
+  $("viewerInfo").textContent = initialBody;
+  $("viewerInfo").classList.toggle("hidden", !initialBody && viewerFiles.length > 0);
+
+  const canOpenCreator = Boolean(viewerAllowOpenCreator && post.service && post.user);
+  $("viewerCreatorBtn").classList.toggle("hidden", !canOpenCreator);
+
+  const hasList = viewerPostList.length > 1 && viewerPostIndex >= 0;
+  $("prevPostBtn").disabled = !hasList || viewerPostIndex <= 0;
+  $("nextPostBtn").disabled = !hasList || viewerPostIndex >= viewerPostList.length - 1;
+  $("viewerPostPos").textContent = hasList
+    ? `Post ${viewerPostIndex + 1} / ${viewerPostList.length}`
+    : "";
+
+  syncViewerBookmarkButton();
+  renderViewerFilmstrip();
+  renderActiveViewerSlide();
+
+  // Enrich asynchronously with full post content & exact CDN servers.
+  if (post.service && post.user && post.id) {
+    try {
+      const detail = await apiGet(
+        `/${encodeURIComponent(post.service)}/user/${encodeURIComponent(post.user)}/post/${encodeURIComponent(post.id)}`,
+      );
+      if (requestId !== viewerRequestId || $("viewer").classList.contains("hidden")) return;
+
+      const fullPost = detail?.post;
+      const fullText = stripHtmlToText(fullPost?.content || "");
+      if (fullText) {
+        $("viewerInfo").textContent = fullText;
+        $("viewerInfo").classList.remove("hidden");
+      }
+
+      const detailedFiles = mergeDetailedPostFiles(post, detail);
+      if (detailedFiles.length > viewerFiles.length) {
+        viewerFiles = detailedFiles;
+        renderViewerFilmstrip();
+        renderActiveViewerSlide();
+      }
+    } catch {
+      // Retain already rendered media if detail enrichment fails.
+    }
+  }
+}
+
+function openLightbox(list, index, allowOpenCreator = false) {
+  const safeList = Array.isArray(list) ? list : [];
+  const post = safeList[index];
+  if (!post) return;
+
+  viewerReturnFocus = document.activeElement;
+  viewerPostList = safeList;
+  viewerPostIndex = index;
+  viewerAllowOpenCreator = allowOpenCreator;
+
+  $("viewer").classList.remove("hidden");
+  document.body.style.overflow = "hidden";
+  loadPostIntoLightbox(post);
+  $("closeViewer").focus();
+}
+
+function stepViewerSlide(delta) {
+  const next = viewerSlideIndex + delta;
+  if (next >= 0 && next < viewerFiles.length) {
+    viewerSlideIndex = next;
+    renderActiveViewerSlide();
+    return true;
+  }
+  return false;
+}
+
+function stepViewerPost(delta) {
+  const next = viewerPostIndex + delta;
+  if (next >= 0 && next < viewerPostList.length) {
+    viewerPostIndex = next;
+    loadPostIntoLightbox(viewerPostList[next]);
+    return true;
+  }
+  return false;
+}
+
+function closeViewer() {
+  viewerRequestId += 1;
+  stopActiveViewerVideos();
+  $("viewerContent").innerHTML = "";
+  $("viewerFilmstrip").innerHTML = "";
+  $("viewer").classList.add("hidden");
+  document.body.style.overflow = "";
+  viewerActivePost = null;
+
+  if (viewerReturnFocus && typeof viewerReturnFocus.focus === "function") {
+    viewerReturnFocus.focus();
+  }
+  viewerReturnFocus = null;
+}
+
+/* ==========================================================================
+   View Switching
+   ========================================================================== */
+
+function setMediaTypeFilter(nextType) {
+  if (!["all", "images", "videos"].includes(nextType)) return;
+  mediaTypeFilter = nextType;
+  syncMediaTypeButtons();
+
+  if (!$("detail").classList.contains("hidden")) {
+    renderPosts();
+  } else if (!$("recent").classList.contains("hidden")) {
+    renderRecentMedia();
   }
 }
 
@@ -929,15 +1939,16 @@ function showCreatorsView() {
 
   $("directory").classList.remove("hidden");
   $("recent").classList.add("hidden");
+  $("bookmarks").classList.add("hidden");
   $("detail").classList.add("hidden");
+  syncNavTabs("directory");
   syncToolbarForView("directory");
-  $("creatorsTab").classList.add("primary");
-  $("mediaTab").classList.remove("primary");
 
   if (!creators.length || (wasInDetail && returnTab !== "directory")) {
     loadCreators({ reset: true });
   } else {
     renderCreatorCards(false);
+    setStatus(`Loaded ${creatorDirectoryTotal.toLocaleString()} creators.`);
   }
 }
 
@@ -955,36 +1966,71 @@ function showRecentView() {
   }
 
   $("directory").classList.add("hidden");
+  $("bookmarks").classList.add("hidden");
   $("detail").classList.add("hidden");
   $("recent").classList.remove("hidden");
+  syncNavTabs("recent");
   syncToolbarForView("recent");
-  $("creatorsTab").classList.remove("primary");
-  $("mediaTab").classList.add("primary");
 
   loadRecentMedia({ reset: true });
 }
 
-function closeViewer() {
-  viewerRequestId += 1;
-  viewerPostCreator = null;
+function showBookmarksView() {
+  activeTab = "bookmarks";
+  creatorRequestId += 1;
+  postRequestId += 1;
+  isLoadingPosts = false;
+  selectedCreator = null;
+  clearTimeout(searchDebounceTimer);
 
-  // Pause and release any active videos so audio never continues in the background.
-  $("viewerContent").querySelectorAll("video").forEach((video) => {
-    video.pause();
-    video.removeAttribute("src");
-    video.load();
-  });
-  $("viewerContent").innerHTML = "";
-
-  $("viewer").classList.add("hidden");
-  if (viewerReturnFocus && typeof viewerReturnFocus.focus === "function") {
-    viewerReturnFocus.focus();
-  }
-  viewerReturnFocus = null;
+  $("directory").classList.add("hidden");
+  $("recent").classList.add("hidden");
+  $("detail").classList.add("hidden");
+  $("bookmarks").classList.remove("hidden");
+  syncNavTabs("bookmarks");
+  syncToolbarForView("bookmarks");
+  renderBookmarksView();
 }
 
+/* ==========================================================================
+   Event Wiring
+   ========================================================================== */
+
 function bindEvents() {
+  $("brandHome").addEventListener("click", (event) => {
+    event.preventDefault();
+    showCreatorsView();
+  });
+
+  $("themeToggle").addEventListener("click", () => {
+    const next = getTheme() === "dark" ? "light" : "dark";
+    applyTheme(next, true);
+    showToast(`Switched to ${next} theme`);
+  });
+
+  $("creatorsTab").addEventListener("click", showCreatorsView);
+  $("mediaTab").addEventListener("click", showRecentView);
+  $("bookmarksTab").addEventListener("click", showBookmarksView);
+
+  $("bookmarksSubControl")
+    .querySelectorAll("[data-bookmark-tab]")
+    .forEach((btn) => {
+      btn.addEventListener("click", () => {
+        bookmarksSubTab = btn.dataset.bookmarkTab;
+        renderBookmarksView();
+      });
+    });
+
+  $("mediaTypeControl")
+    .querySelectorAll("[data-media-type]")
+    .forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setMediaTypeFilter(btn.dataset.mediaType);
+      });
+    });
+
   $("search").addEventListener("input", () => {
+    syncSearchClearButton();
     clearTimeout(searchDebounceTimer);
     searchDebounceTimer = setTimeout(() => {
       if (!$("detail").classList.contains("hidden")) {
@@ -999,6 +2045,20 @@ function bindEvents() {
         loadRecentMedia({ reset: true });
       }
     }, 220);
+  });
+
+  $("clearSearch").addEventListener("click", () => {
+    $("search").value = "";
+    syncSearchClearButton();
+    $("search").focus();
+    clearTimeout(searchDebounceTimer);
+    if (!$("detail").classList.contains("hidden")) {
+      loadPosts(true);
+    } else if (!$("directory").classList.contains("hidden")) {
+      loadCreators({ reset: true });
+    } else if (!$("recent").classList.contains("hidden")) {
+      loadRecentMedia({ reset: true });
+    }
   });
 
   $("service").addEventListener("change", () => {
@@ -1026,9 +2086,6 @@ function bindEvents() {
     }
   });
 
-  $("creatorsTab").addEventListener("click", showCreatorsView);
-  $("mediaTab").addEventListener("click", showRecentView);
-
   $("back").addEventListener("click", () => {
     creatorRequestId += 1;
     postRequestId += 1;
@@ -1041,15 +2098,21 @@ function bindEvents() {
     if (returnTab === "recent") {
       activeTab = "recent";
       $("recent").classList.remove("hidden");
+      syncNavTabs("recent");
       syncToolbarForView("recent");
-      $("creatorsTab").classList.remove("primary");
-      $("mediaTab").classList.add("primary");
+      renderRecentMedia();
+    } else if (returnTab === "bookmarks") {
+      activeTab = "bookmarks";
+      $("bookmarks").classList.remove("hidden");
+      syncNavTabs("bookmarks");
+      syncToolbarForView("bookmarks");
+      renderBookmarksView();
     } else {
       activeTab = "directory";
       $("directory").classList.remove("hidden");
+      syncNavTabs("directory");
       syncToolbarForView("directory");
-      $("creatorsTab").classList.add("primary");
-      $("mediaTab").classList.remove("primary");
+      renderCreatorCards(false);
     }
   });
 
@@ -1057,14 +2120,66 @@ function bindEvents() {
   $("moreRecent").addEventListener("click", () => loadRecentMedia({ reset: false }));
   $("more").addEventListener("click", () => loadPosts(false));
 
-  $("viewerCreatorBtn").addEventListener("click", () => {
-    const target = viewerPostCreator;
-    closeViewer();
-    if (target) {
-      openCreator(target.service, target.id, activeTab);
+  // API Proxy Settings (for GitHub Pages / custom Netlify proxy)
+  $("openApiConfig").addEventListener("click", () => showApiConfigCard());
+  $("closeApiConfig").addEventListener("click", hideApiConfigCard);
+
+  $("apiConfigForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const raw = $("apiBaseInput").value;
+    const normalized = normalizeApiBaseInput(raw);
+    if (!normalized) {
+      $("apiConfigError").textContent =
+        "Please enter a valid https:// URL (for example https://your-site.netlify.app).";
+      $("apiConfigError").classList.remove("hidden");
+      return;
+    }
+
+    apiBase = normalized;
+    directFallbackAttempted = false;
+    clientSideCreatorsFallback = null;
+    try {
+      localStorage.setItem(API_BASE_STORAGE_KEY, normalized);
+    } catch {}
+    hideApiConfigCard();
+    showToast("Connected to API proxy");
+    if (activeTab === "recent") {
+      loadRecentMedia({ reset: true });
+    } else {
+      showCreatorsView();
+      loadCreators({ reset: true });
     }
   });
 
+  $("apiBaseReset").addEventListener("click", () => {
+    try {
+      localStorage.removeItem(API_BASE_STORAGE_KEY);
+    } catch {}
+    apiBase = "/api/v1";
+    directFallbackAttempted = false;
+    clientSideCreatorsFallback = null;
+    $("apiBaseInput").value = "";
+    hideApiConfigCard();
+    showToast("Reset to default same-origin API");
+    loadCreators({ reset: true });
+  });
+
+  // Lightbox controls
+  $("viewerBookmarkBtn").addEventListener("click", () => {
+    if (viewerActivePost) togglePostBookmark(viewerActivePost);
+  });
+  $("viewerZoomBtn").addEventListener("click", toggleViewerZoom);
+  $("viewerCreatorBtn").addEventListener("click", () => {
+    const post = viewerActivePost;
+    closeViewer();
+    if (post?.service && post?.user) {
+      openCreator(String(post.service), String(post.user), activeTab);
+    }
+  });
+  $("prevSlideBtn").addEventListener("click", () => stepViewerSlide(-1));
+  $("nextSlideBtn").addEventListener("click", () => stepViewerSlide(1));
+  $("prevPostBtn").addEventListener("click", () => stepViewerPost(-1));
+  $("nextPostBtn").addEventListener("click", () => stepViewerPost(1));
   $("closeViewer").addEventListener("click", closeViewer);
 
   $("viewer").addEventListener("click", (event) => {
@@ -1080,10 +2195,42 @@ function bindEvents() {
       return;
     }
 
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      if (event.shiftKey || viewerFiles.length <= 1) {
+        stepViewerPost(-1);
+      } else if (!stepViewerSlide(-1)) {
+        stepViewerPost(-1);
+      }
+      return;
+    }
+
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      if (event.shiftKey || viewerFiles.length <= 1) {
+        stepViewerPost(1);
+      } else if (!stepViewerSlide(1)) {
+        stepViewerPost(1);
+      }
+      return;
+    }
+
+    if (event.key.toLowerCase() === "z" && !event.metaKey && !event.ctrlKey) {
+      event.preventDefault();
+      toggleViewerZoom();
+      return;
+    }
+
+    if (event.key.toLowerCase() === "b" && !event.metaKey && !event.ctrlKey) {
+      event.preventDefault();
+      if (viewerActivePost) togglePostBookmark(viewerActivePost);
+      return;
+    }
+
     if (event.key === "Tab") {
       const focusable = [
         ...$("viewer").querySelectorAll(
-          'button:not([disabled]), a[href], video[controls], [tabindex]:not([tabindex="-1"])',
+          'button:not([disabled]), a[href]:not(.hidden), video[controls], [tabindex]:not([tabindex="-1"])',
         ),
       ].filter((element) => element.getClientRects().length > 0);
       if (!focusable.length) {
@@ -1105,6 +2252,16 @@ function bindEvents() {
   });
 }
 
+/* ==========================================================================
+   Bootstrap
+   ========================================================================== */
+
+initApiBase();
+applyTheme(getTheme(), false);
+loadBookmarks();
+updateBookmarkCounters();
+syncNavTabs("directory");
 syncToolbarForView("directory");
+syncMediaTypeButtons();
 bindEvents();
 loadCreators({ reset: true });
