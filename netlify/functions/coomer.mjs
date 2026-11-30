@@ -1,3 +1,4 @@
+// Netlify Function: proxies CreatorVault API calls to Coomer.
 export const config = {
   path: "/api/v1/*",
   method: ["GET"]
@@ -6,20 +7,15 @@ export const config = {
 export default async (request) => {
   try {
     const incoming = new URL(request.url);
-    const apiPrefix = "/api/v1";
-    const upstreamPath = incoming.pathname.startsWith(apiPrefix)
-      ? incoming.pathname.slice(apiPrefix.length)
-      : incoming.pathname;
-
     const upstreamUrl = new URL(
-      upstreamPath + incoming.search,
+      incoming.pathname + incoming.search,
       "https://coomer.st"
     );
 
     const upstream = await fetch(upstreamUrl, {
       method: "GET",
       headers: {
-        Accept: "application/json, text/plain, */*"
+        Accept: "text/css"
       },
       signal: AbortSignal.timeout(20000)
     });
