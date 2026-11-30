@@ -1,45 +1,23 @@
+import { proxyCoomerRequest } from "../../lib/coomer-proxy.mjs";
+
 // Netlify Function: proxies CreatorVault API calls to Coomer.
 export const config = {
   path: "/api/v1/*",
-  method: ["GET"]
+  method: ["GET"],
 };
 
 export default async (request) => {
-  try {
-    const incoming = new URL(request.url);
-    const upstreamUrl = new URL(
-      incoming.pathname + incoming.search,
-      "https://coomer.st"
-    );
+  const incoming = new URL(request.url);
+  const result = await proxyCoomerRequest({
+    method: request.method,
+    pathname: incoming.pathname,
+    search: incoming.search,
+    acceptEncoding: "",
+  });
 
-    const upstream = await fetch(upstreamUrl, {
-      method: "GET",
-      headers: {
-        Accept: "text/css"
-      },
-      signal: AbortSignal.timeout(20000)
-    });
-
-    const headers = new Headers();
-    headers.set(
-      "content-type",
-      upstream.headers.get("content-type") || "application/octet-stream"
-    );
-    headers.set(
-      "cache-control",
-      "public, max-age=60, s-maxage=60, stale-while-revalidate=300"
-    );
-
-    return new Response(upstream.body, {
-      status: upstream.status,
-      headers
-    });
-  } catch (error) {
-    return Response.json({
-      error: "Coomer API request failed",
-      detail: error.name === "TimeoutError"
-        ? "Upstream request timed out"
-        : error.message
-    }, { status: 502 });
-  }
+  const headers = new Headers(result.headers);
+  return new Response(result.body, {
+    status: result.status,
+    headers,
+  });
 };

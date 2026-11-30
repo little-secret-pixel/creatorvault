@@ -34,9 +34,10 @@ button {
   padding: 10px 14px;
   background: var(--panel2);
   color: var(--text);
+  transition: border-color 0.15s, background-color 0.15s;
 }
 
-button:hover {
+button:hover:not(:disabled) {
   border-color: var(--accent);
 }
 
@@ -48,6 +49,36 @@ button.primary {
 button:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+.card[tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.icon {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+
+.btn-with-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.accent-text {
+  color: var(--accent);
 }
 
 .shell {
@@ -102,6 +133,21 @@ button:disabled {
   margin: 20px 0;
 }
 
+.search-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 210px;
+}
+
+.search-icon {
+  position: absolute;
+  left: 13px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+
 .toolbar input,
 .toolbar select {
   background: var(--panel);
@@ -109,11 +155,12 @@ button:disabled {
   border-radius: 11px;
   color: var(--text);
   padding: 11px 13px;
-  min-width: 190px;
+  min-width: 170px;
 }
 
-.toolbar input {
-  flex: 1;
+.search-wrap input {
+  width: 100%;
+  padding-left: 38px;
 }
 
 .sectionhead {
@@ -142,12 +189,42 @@ button:disabled {
   border: 1px solid var(--line);
   border-radius: 16px;
   overflow: hidden;
+  transition: border-color 0.15s, transform 0.15s;
 }
 
 .creator {
   padding: 17px;
   cursor: pointer;
-  min-height: 145px;
+  min-height: 120px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.creator-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.creator-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.creator-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.creator-stat .icon {
+  width: 13px;
+  height: 13px;
 }
 
 .creator:hover,
@@ -157,19 +234,28 @@ button:disabled {
 }
 
 .avatar {
-  width: 42px;
-  height: 42px;
+  width: 48px;
+  height: 48px;
   border-radius: 13px;
   background: #392753;
   display: grid;
   place-items: center;
   color: #e5d3ff;
   font-weight: 800;
-  margin-bottom: 12px;
+  flex: none;
+  overflow: hidden;
+  position: relative;
+}
+
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .creator h3 {
-  margin: 0 0 4px;
+  margin: 0;
   overflow-wrap: anywhere;
 }
 
@@ -178,13 +264,18 @@ button:disabled {
   color: #d7c2fa;
   background: #392753;
   border-radius: 99px;
-  padding: 3px 8px;
+  padding: 3px 9px;
   display: inline-block;
+  text-transform: lowercase;
 }
 
 .media {
   cursor: pointer;
-  transition: 0.15s;
+}
+
+.thumb-wrap {
+  position: relative;
+  background: #211a2d;
 }
 
 .thumb {
@@ -196,13 +287,62 @@ button:disabled {
   display: block;
 }
 
+.thumb-placeholder {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #211a2d;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.thumb-placeholder .icon {
+  width: 32px;
+  height: 32px;
+  color: var(--accent);
+}
+
+.media-badge {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 99px;
+  background: rgba(16, 13, 24, 0.82);
+  border: 1px solid rgba(181, 140, 255, 0.35);
+  color: var(--text);
+  font-size: 12px;
+  backdrop-filter: blur(4px);
+}
+
+.media-badge .icon {
+  width: 13px;
+  height: 13px;
+}
+
 .media .meta {
-  padding: 12px;
+  padding: 12px 14px;
 }
 
 .meta strong {
   display: block;
   overflow-wrap: anywhere;
+}
+
+.meta-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  flex-wrap: wrap;
 }
 
 .meta small {
@@ -216,6 +356,14 @@ button:disabled {
   border-radius: 14px;
   color: var(--muted);
   text-align: center;
+  max-width: 760px;
+  margin: 12px auto;
+}
+
+.load-more {
+  display: flex;
+  justify-content: center;
+  margin: 22px 0 8px;
 }
 
 .hidden {
@@ -234,6 +382,8 @@ button:disabled {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 16px;
+  max-width: 760px;
+  margin-inline: auto;
 }
 
 .profile .avatar {
@@ -245,35 +395,51 @@ button:disabled {
 }
 
 .profile h2 {
-  margin: 0;
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+}
+
+.profile-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .viewer {
   position: fixed;
   inset: 0;
   background: #08060def;
-  z-index: 5;
+  z-index: 20;
   display: grid;
   place-items: center;
   padding: 20px;
 }
 
 .viewerbox {
-  max-width: min(1000px, 96vw);
+  width: min(1000px, 96vw);
   max-height: 92vh;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 16px;
-  padding: 14px;
+  padding: 16px;
   overflow: auto;
+}
+
+.viewer-media {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
 .viewerbox img,
 .viewerbox video {
   max-width: 100%;
-  max-height: 72vh;
+  max-height: 74vh;
   display: block;
   margin: auto;
+  border-radius: 10px;
+  background: #120e1b;
 }
 
 .viewerhead {
@@ -281,7 +447,20 @@ button:disabled {
   justify-content: space-between;
   gap: 12px;
   align-items: center;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.viewer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.viewer-info {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 14px 0 4px;
 }
 
 .status {
@@ -306,6 +485,14 @@ button:disabled {
   padding: 12px 14px;
   margin-top: 18px;
   font-size: 13px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.warning-icon {
+  margin-top: 2px;
+  color: #f4c673;
 }
 
 @media (max-width: 600px) {
@@ -321,7 +508,7 @@ button:disabled {
     padding: 13px;
   }
 
-  .toolbar input,
+  .search-wrap,
   .toolbar select {
     min-width: 100%;
   }

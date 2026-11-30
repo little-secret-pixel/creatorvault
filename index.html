@@ -4,6 +4,9 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#100d18">
+    <meta name="description" content="A searchable browser for creator profiles and public posts powered by the Coomer API.">
+    <meta property="og:title" content="CreatorVault — Creator &amp; Media Explorer">
+    <meta property="og:description" content="A searchable browser for creator profiles and public posts powered by the Coomer API.">
     <title>CreatorVault — Creator &amp; Media Explorer</title>
     <link rel="stylesheet" href="/styles.css">
     <script src="/app.js" defer></script>
@@ -13,25 +16,63 @@
       <header class="top">
         <div class="brand">Creator<span>Vault</span></div>
         <nav class="nav" aria-label="Main navigation">
-          <button id="creatorsTab" class="primary" type="button">Creators</button>
-          <button id="mediaTab" type="button">Recent media</button>
+          <button id="creatorsTab" class="primary btn-with-icon" type="button">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+              <circle cx="9" cy="7" r="4"></circle>
+              <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+              <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+            </svg>
+            <span>Creators</span>
+          </button>
+          <button id="mediaTab" class="btn-with-icon" type="button">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+              <circle cx="8.5" cy="8.5" r="1.5"></circle>
+              <polyline points="21 15 16 10 5 21"></polyline>
+            </svg>
+            <span>Recent media</span>
+          </button>
         </nav>
       </header>
 
       <section class="hero">
-        <h1>Explore creators.<br><span style="color: var(--accent)">Discover their media.</span></h1>
+        <h1>Explore creators.<br><span class="accent-text">Discover their media.</span></h1>
         <p>A searchable browser for creator profiles and public posts powered by the Coomer API.</p>
         <div class="warning">
-          18+ notice: This site may surface adult content. Use responsibly and follow the laws and terms that apply where you live.
+          <svg class="icon warning-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+            <line x1="12" y1="9" x2="12" y2="13"></line>
+            <line x1="12" y1="17" x2="12.01" y2="17"></line>
+          </svg>
+          <span>18+ notice: This site may surface adult content. Use responsibly and follow the laws and terms that apply where you live.</span>
         </div>
       </section>
 
       <div class="toolbar">
-        <input id="search" type="search" placeholder="Search creators or media…" aria-label="Search creators or media">
+        <div class="search-wrap">
+          <svg class="icon search-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input id="search" type="search" placeholder="Search creators or media…" aria-label="Search creators or media">
+        </div>
         <select id="service" aria-label="Filter by platform">
           <option value="">All platforms</option>
         </select>
-        <button id="refresh" type="button">Refresh</button>
+        <select id="sort" aria-label="Sort creators">
+          <option value="popular">Most popular</option>
+          <option value="updated">Recently updated</option>
+          <option value="name">Name (A–Z)</option>
+        </select>
+        <button id="refresh" class="btn-with-icon" type="button">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <polyline points="1 20 1 14 7 14"></polyline>
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+          </svg>
+          <span>Refresh</span>
+        </button>
       </div>
 
       <div id="status" class="status" aria-live="polite">Connecting to API…</div>
@@ -43,6 +84,9 @@
         </div>
         <div id="creatorGrid" class="grid"></div>
         <div id="creatorEmpty" class="empty hidden">No creators match your search.</div>
+        <div class="load-more">
+          <button id="moreCreators" class="hidden" type="button">Load more creators</button>
+        </div>
       </section>
 
       <section id="recent" class="hidden">
@@ -51,17 +95,27 @@
           <span id="mediaCount" class="muted"></span>
         </div>
         <div id="mediaGrid" class="grid"></div>
-        <div id="mediaEmpty" class="empty hidden">No media loaded yet.</div>
+        <div id="mediaEmpty" class="empty hidden">No media matches your filter.</div>
+        <div class="load-more">
+          <button id="moreRecent" class="hidden" type="button">Load more media</button>
+        </div>
       </section>
 
       <section id="detail" class="hidden">
-        <button class="back" id="back" type="button">← Back to creators</button>
+        <button class="back btn-with-icon" id="back" type="button">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <line x1="19" y1="12" x2="5" y2="12"></line>
+            <polyline points="12 19 5 12 12 5"></polyline>
+          </svg>
+          <span id="backLabel">Back to creators</span>
+        </button>
         <div id="profile" class="profile"></div>
         <div class="sectionhead">
           <h2>Posts</h2>
           <span id="postCount" class="muted"></span>
         </div>
         <div id="postGrid" class="grid"></div>
+        <div id="postEmpty" class="empty hidden">No posts found for this creator.</div>
         <div class="load-more">
           <button id="more" type="button">Load more posts</button>
         </div>
@@ -76,10 +130,25 @@
       <div class="viewerbox">
         <div class="viewerhead">
           <strong id="viewerTitle">Media</strong>
-          <button id="closeViewer" type="button">Close ✕</button>
+          <div class="viewer-actions">
+            <button id="viewerCreatorBtn" class="hidden btn-with-icon" type="button">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                <circle cx="12" cy="7" r="4"></circle>
+              </svg>
+              <span>View creator</span>
+            </button>
+            <button id="closeViewer" class="btn-with-icon" type="button">
+              <span>Close</span>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
         </div>
-        <div id="viewerContent"></div>
-        <p id="viewerInfo" class="muted"></p>
+        <div id="viewerContent" class="viewer-media"></div>
+        <p id="viewerInfo" class="muted viewer-info"></p>
       </div>
     </div>
   </body>
