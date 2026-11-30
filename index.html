@@ -26,7 +26,7 @@ const arr=x=>Array.isArray(x)?x:(x?.results||x?.data||[]);
 const creatorName=c=>c.name||c.username||c.id||'Unknown creator';
 const serviceOf=c=>c.service||c.site||'unknown';
 const creatorId=c=>c.id||c.user||c.username;
-const fileUrl=f=>{if(!f)return '';if(typeof f==='string'){const s=f.trim();if(/^https?:\\/\\//i.test(s))return s;return s?('https://coomer.st'+(s.startsWith('/data/')||s.startsWith('/thumbnail/')?s:(s.startsWith('/')?'/data'+s:'/data/'+s))):'';}const path=f.path||f.url||f.name||'';if(!path)return '';if(/^https?:\\/\\//i.test(path))return path;if(path.startsWith('/data/')||path.startsWith('/thumbnail/'))return 'https://coomer.st'+path;return 'https://coomer.st'+(path.startsWith('/')?'/data'+path:'/data/'+path)};
+const fileUrl=f=>{if(!f)return '';const isHttp=s=>s.startsWith('http://')||s.startsWith('https://');if(typeof f==='string'){const s=f.trim();if(isHttp(s))return s;return s?('https://coomer.st'+(s.startsWith('/data/')||s.startsWith('/thumbnail/')?s:(s.startsWith('/')?'/data'+s:'/data/'+s))):'';}const path=f.path||f.url||f.name||'';if(!path)return '';if(isHttp(path))return path;if(path.startsWith('/data/')||path.startsWith('/thumbnail/'))return 'https://coomer.st'+path;return 'https://coomer.st'+(path.startsWith('/')?'/data'+path:'/data/'+path)};
 const postFiles=p=>[...(p.attachments||[]),...(p.file?[p.file]:[])].filter(Boolean);
 const thumbFor=p=>{const f=postFiles(p)[0];return f?.thumb?fileUrl(f.thumb):fileUrl(f)||''};
 const isVideo=u=>/\.(mp4|webm|mov|m4v)(\?|$)/i.test(u);
