@@ -8,6 +8,10 @@ let posts = [];
 let selectedCreator = null;
 let postOffset = 0;
 let isLoadingPosts = false;
+let hasMorePosts = true;
+let creatorRequestId = 0;
+let postRequestId = 0;
+let viewerReturnFocus = null;
 
 function setStatus(message) {
   $("status").textContent = message;
@@ -41,34 +45,29 @@ function getCreatorId(creator) {
 }
 
 function isHttpUrl(value) {
-  return value.startsWith("http://") || value.startsWith("https://");
+  return typeof value === "string" && /^https?:\/\//i.test(value);
 }
 
 function getFileUrl(file) {
-  if (!file) return "";
+  const rawPath = typeof file === "string"
+    ? file
+    : file && typeof file === "object"
+      ? [file.path, file.url, file.name].find((value) => typeof value === "string" && value.trim())
+      : "";
 
-  if (typeof file === "string") {
-    const path = file.trim();
-    if (!path) return "";
-    if (isHttpUrl(path)) return path;
-
-    const normalizedPath = path.startsWith("/data/") || path.startsWith("/thumbnail/")
-      ? path
-      : path.startsWith("/")
-        ? `/data${path}`
-        : `/data/${path}`;
-
-    return COOMER_ORIGIN + normalizedPath;
-  }
-
-  const path = file.path || file.url || file.name || "";
+  if (typeof rawPath !== "string") return "";
+  const path = rawPath.trim().replace(/\\/g, "/");
   if (!path) return "";
   if (isHttpUrl(path)) return path;
-  if (path.startsWith("/data/") || path.startsWith("/thumbnail/")) {
-    return COOMER_ORIGIN + path;
+
+  let normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  if (/^\/(?:data\/)+/i.test(normalizedPath)) {
+    normalizedPath = normalizedPath.replace(/^\/(?:data\/)+/i, "/data/");
+  } else if (!/^\/(?:thumbnail|data)\//i.test(normalizedPath)) {
+    normalizedPath = `/data/${normalizedPath.replace(/^\/+/, "")}`;
   }
 
-  return COOMER_ORIGIN + (path.startsWith("/") ? `/data${path}` : `/data/${path}`);
+  return COOMER_ORIGIN + normalizedPath;
 }
 
 function getPostFiles(post) {
@@ -102,12 +101,37 @@ async function apiGet(path) {
   }
 }
 
+function parseCsvLine(line) {
+  const fields = [];
+  let field = "";
+  let inQuotes = false;
+
+  for (let index = 0; index < line.length; index += 1) {
+    const character = line[index];
+
+    if (character === '"' && inQuotes && line[index + 1] === '"') {
+      field += '"';
+      index += 1;
+    } else if (character === '"') {
+      inQuotes = !inQuotes;
+    } else if (character === "," && !inQuotes) {
+      fields.push(field.trim());
+      field = "";
+    } else {
+      field += character;
+    }
+  }
+
+  fields.push(field.trim());
+  return fields;
+}
+
 function normalizeCreators(data) {
   if (Array.isArray(data)) return data;
 
   if (typeof data === "string") {
-    return data.split("\n").filter(Boolean).map((line) => {
-      const [service, id, ...nameParts] = line.split(",");
+    return data.split(/\r?\n/).filter((line) => line.trim()).map((line) => {
+      const [service, id, ...nameParts] = parseCsvLine(line);
       return { service, id, name: nameParts.join(",") };
     });
   }
@@ -185,9 +209,17 @@ function renderCreators() {
 }
 
 async function openCreator(service, id) {
+  const requestId = ++creatorRequestId;
+  postRequestId += 1;
+  isLoadingPosts = false;
+  hasMorePosts = true;
   selectedCreator = { service, id };
   postOffset = 0;
   posts = [];
+  $("postGrid").innerHTML = "";
+  $("postCount").textContent = "";
+  $("more").textContent = "Load more posts";
+  $("more").disabled = true;
 
   $("directory").classList.add("hidden");
   $("recent").classList.add("hidden");
@@ -199,6 +231,7 @@ async function openCreator(service, id) {
     const profile = await apiGet(
       `/${encodeURIComponent(service)}/user/${encodeURIComponent(id)}/profile`,
     );
+    if (requestId !== creatorRequestId) return;
 
     $("profile").innerHTML = `
       <div class="avatar">${escapeHtml((profile.name || id).slice(0, 1).toUpperCase())}</div>
@@ -209,38 +242,52 @@ async function openCreator(service, id) {
       </div>
     `;
 
-    await loadPosts(true);
+    await loadPosts(true, requestId);
   } catch (error) {
+    if (requestId !== creatorRequestId) return;
     $("profile").innerHTML = `<div>Creator profile unavailable: ${escapeHtml(error.message)}</div>`;
     setStatus("Could not load profile.");
   }
 }
 
-async function loadPosts(reset = false) {
-  if (!selectedCreator || isLoadingPosts) return;
+async function loadPosts(reset = false, expectedCreatorRequest = creatorRequestId) {
+  if (!selectedCreator || isLoadingPosts || !hasMorePosts) return;
+  if (expectedCreatorRequest !== creatorRequestId) return;
+
+  const requestId = ++postRequestId;
+  const creator = { ...selectedCreator };
+  if (reset) {
+    postOffset = 0;
+    posts = [];
+    hasMorePosts = true;
+  }
 
   isLoadingPosts = true;
   $("more").disabled = true;
 
   try {
-    const { service, id } = selectedCreator;
     const data = await apiGet(
-      `/${encodeURIComponent(service)}/user/${encodeURIComponent(id)}/posts?o=${postOffset}`,
+      `/${encodeURIComponent(creator.service)}/user/${encodeURIComponent(creator.id)}/posts?o=${postOffset}`,
     );
-    const batch = toArray(data);
+    if (requestId !== postRequestId || expectedCreatorRequest !== creatorRequestId) return;
 
+    const batch = toArray(data);
     posts = reset ? batch : posts.concat(batch);
     postOffset += batch.length;
+    hasMorePosts = batch.length > 0;
 
     renderPosts();
     $("postCount").textContent = `${posts.length} posts`;
-    $("more").textContent = batch.length ? "Load more posts" : "No more posts";
+    $("more").textContent = hasMorePosts ? "Load more posts" : "No more posts";
     setStatus(`Loaded ${posts.length} posts.`);
   } catch (error) {
+    if (requestId !== postRequestId || expectedCreatorRequest !== creatorRequestId) return;
     setStatus(`Could not load posts: ${error.message}`);
   } finally {
-    isLoadingPosts = false;
-    $("more").disabled = false;
+    if (requestId === postRequestId && expectedCreatorRequest === creatorRequestId) {
+      isLoadingPosts = false;
+      $("more").disabled = !hasMorePosts;
+    }
   }
 }
 
@@ -268,6 +315,8 @@ function renderPosts() {
 }
 
 function showPost(post) {
+  if (!post) return;
+  viewerReturnFocus = document.activeElement;
   const files = getPostFiles(post);
 
   $("viewerTitle").textContent = post.title || "Post media";
@@ -284,6 +333,7 @@ function showPost(post) {
     : "<p>No attached media found for this post.</p>";
 
   $("viewer").classList.remove("hidden");
+  $("closeViewer").focus();
 }
 
 async function loadRecentMedia() {
@@ -343,6 +393,10 @@ function showRecentView() {
 
 function closeViewer() {
   $("viewer").classList.add("hidden");
+  if (viewerReturnFocus && typeof viewerReturnFocus.focus === "function") {
+    viewerReturnFocus.focus();
+  }
+  viewerReturnFocus = null;
 }
 
 function bindEvents() {
@@ -367,9 +421,12 @@ function bindEvents() {
   $("mediaTab").addEventListener("click", showRecentView);
 
   $("back").addEventListener("click", () => {
+    creatorRequestId += 1;
+    postRequestId += 1;
+    isLoadingPosts = false;
+    selectedCreator = null;
     $("detail").classList.add("hidden");
     $("directory").classList.remove("hidden");
-    selectedCreator = null;
   });
 
   $("more").addEventListener("click", () => loadPosts());
@@ -377,6 +434,37 @@ function bindEvents() {
 
   $("viewer").addEventListener("click", (event) => {
     if (event.target === $("viewer")) closeViewer();
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if ($("viewer").classList.contains("hidden")) return;
+
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeViewer();
+      return;
+    }
+
+    if (event.key === "Tab") {
+      const focusable = [...$("viewer").querySelectorAll(
+        'button:not([disabled]), a[href], video[controls], [tabindex]:not([tabindex="-1"])',
+      )].filter((element) => element.getClientRects().length > 0);
+      if (!focusable.length) {
+        event.preventDefault();
+        $("closeViewer").focus();
+        return;
+      }
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
   });
 }
 
