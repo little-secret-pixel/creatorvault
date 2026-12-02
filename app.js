@@ -25,6 +25,7 @@ let bookmarksSubTab = "creators";
 
 // API base state (supports local Express, Netlify, Vercel, and GitHub Pages + proxy URL)
 let apiBase = "/api/v1";
+let metaFallbackAttempted = false;
 let directFallbackAttempted = false;
 
 // Creators directory state
@@ -137,7 +138,17 @@ function normalizeApiBaseInput(rawValue) {
 }
 
 function isStaticGithubPagesHost() {
-  return /\.github\.io$/i.test(window.location.hostname);
+  return (
+    /\.github\.io$/i.test(window.location.hostname) ||
+    window.location.protocol === "file:"
+  );
+}
+
+function getConfiguredFallbackApiBase() {
+  const metaApi = document
+    .querySelector('meta[name="creatorvault-api"]')
+    ?.getAttribute("content");
+  return metaApi ? normalizeApiBaseInput(metaApi) : null;
 }
 
 function initApiBase() {
@@ -169,19 +180,17 @@ function initApiBase() {
     }
   } catch {}
 
-  // 3. Optional HTML meta tag <meta name="creatorvault-api" content="...">
-  const metaApi = document
-    .querySelector('meta[name="creatorvault-api"]')
-    ?.getAttribute("content");
-  if (metaApi) {
-    const normalized = normalizeApiBaseInput(metaApi);
-    if (normalized) {
-      apiBase = normalized;
+  // 3. Static hosts like GitHub Pages have no /api/v1 route — use configured Netlify/Vercel proxy immediately.
+  if (isStaticGithubPagesHost()) {
+    const fallbackApi = getConfiguredFallbackApiBase();
+    if (fallbackApi) {
+      apiBase = fallbackApi;
       return;
     }
   }
 
-  // 4. Default: same-origin /api/v1 (works out of the box on Netlify, Vercel, and local Node)
+  // 4. Default: same-origin /api/v1 (works out of the box on Netlify, Vercel, and local Node;
+  // automatically falls back to <meta name="creatorvault-api"> if same-origin /api/v1 is unavailable)
   apiBase = "/api/v1";
 }
 
@@ -616,11 +625,26 @@ async function apiGet(path) {
   try {
     return await fetchJsonFromBase(apiBase, path, false);
   } catch (error) {
-    // If same-origin /api/v1 is missing (e.g. static GitHub Pages), try direct Coomer fallback once,
-    // and prompt the user to link their Netlify/Vercel proxy if browser CORS blocks direct access.
+    // If same-origin /api/v1 is missing (e.g. static host / GitHub Pages custom domain),
+    // first try the configured fallback proxy (<meta name="creatorvault-api">), then direct Coomer,
+    // and finally prompt the user to link their Netlify/Vercel proxy if needed.
     const missingSameOriginProxy =
       apiBase === "/api/v1" &&
       (error.isHtml || error.status === 404 || isStaticGithubPagesHost());
+
+    if (missingSameOriginProxy && !metaFallbackAttempted) {
+      metaFallbackAttempted = true;
+      const fallbackApi = getConfiguredFallbackApiBase();
+      if (fallbackApi && !fallbackApi.startsWith(`${window.location.origin}/`)) {
+        try {
+          const fallbackData = await fetchJsonFromBase(fallbackApi, path, false);
+          apiBase = fallbackApi;
+          return fallbackData;
+        } catch {
+          // Continue to direct fallback / manual proxy prompt below.
+        }
+      }
+    }
 
     if (missingSameOriginProxy && !directFallbackAttempted) {
       directFallbackAttempted = true;
@@ -2153,6 +2177,7 @@ function bindEvents() {
     }
 
     apiBase = normalized;
+    metaFallbackAttempted = false;
     directFallbackAttempted = false;
     clientSideCreatorsFallback = null;
     try {
@@ -2172,13 +2197,19 @@ function bindEvents() {
     try {
       localStorage.removeItem(API_BASE_STORAGE_KEY);
     } catch {}
-    apiBase = "/api/v1";
+    metaFallbackAttempted = false;
     directFallbackAttempted = false;
     clientSideCreatorsFallback = null;
+    initApiBase();
     $("apiBaseInput").value = "";
     hideApiConfigCard();
-    showToast("Reset to default same-origin API");
-    loadCreators({ reset: true });
+    showToast("Reset to default API settings");
+    if (activeTab === "recent") {
+      loadRecentMedia({ reset: true });
+    } else {
+      showCreatorsView();
+      loadCreators({ reset: true });
+    }
   });
 
   // Lightbox controls
