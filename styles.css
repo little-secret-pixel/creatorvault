@@ -175,9 +175,14 @@ select:focus-visible,
 }
 
 .icon-btn.bookmarked,
-.bookmark-btn.bookmarked {
+.bookmark-btn.bookmarked,
+.icon-btn.active-toggle {
   color: var(--accent);
   border-color: var(--accent);
+}
+
+.icon-btn.active-toggle {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
 }
 
 .icon-only-btn {
@@ -570,6 +575,20 @@ select:focus-visible,
   margin: 0;
   font-size: 20px;
   letter-spacing: -0.02em;
+}
+
+.posts-sectionhead .sectionhead-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.posts-sectionhead .sectionhead-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .feed {
@@ -1004,6 +1023,7 @@ select:focus-visible,
   gap: 12px;
   align-items: center;
   flex-wrap: wrap;
+  flex-shrink: 0;
 }
 
 .viewer-heading {
@@ -1034,6 +1054,7 @@ select:focus-visible,
   background: var(--media-bg);
   border-radius: 12px;
   min-height: 260px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1049,8 +1070,15 @@ select:focus-visible,
   max-height: 68vh;
 }
 
+.viewer-media.is-zoomed {
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+
 .viewer-media img,
 .viewer-media video {
+  width: auto;
+  height: auto;
   max-width: 100%;
   max-height: 68vh;
   display: block;
@@ -1060,15 +1088,34 @@ select:focus-visible,
 
 .viewer-media img {
   cursor: zoom-in;
-  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .viewer-media img.zoomed {
   max-width: none;
   max-height: none;
+  min-width: min(160%, 1600px);
   width: auto;
   height: auto;
+  margin: 0;
   cursor: zoom-out;
+}
+
+.viewer-fallback {
+  padding: 36px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.viewer-fallback .icon {
+  width: 30px;
+  height: 30px;
+  color: var(--accent);
 }
 
 .stage-nav {
@@ -1107,6 +1154,7 @@ select:focus-visible,
   gap: 8px;
   overflow-x: auto;
   padding: 2px 0 4px;
+  flex-shrink: 0;
 }
 
 .film-thumb {
@@ -1140,6 +1188,7 @@ select:focus-visible,
   margin: 0;
   font-size: 14px;
   line-height: 1.55;
+  flex-shrink: 0;
 }
 
 .viewer-info.text-only {
@@ -1160,6 +1209,7 @@ select:focus-visible,
   padding-top: 10px;
   border-top: 1px solid var(--border);
   flex-wrap: wrap;
+  flex-shrink: 0;
 }
 
 .viewer-post-nav {

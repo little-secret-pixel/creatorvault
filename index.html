@@ -23,8 +23,8 @@
         } catch (e) {}
       })();
     </script>
-    <link rel="stylesheet" href="./styles.css">
-    <script src="./app.js" defer></script>
+    <link rel="stylesheet" href="./styles.css?v=6">
+    <script src="./app.js?v=6" defer></script>
   </head>
   <body>
     <header class="topbar">
@@ -218,9 +218,26 @@
 
         <div id="profile" class="profile-card"></div>
 
-        <div class="sectionhead">
-          <h2>Posts</h2>
-          <span id="postCount" class="muted tabular"></span>
+        <div class="sectionhead posts-sectionhead">
+          <div class="sectionhead-title">
+            <h2>Posts</h2>
+            <span id="postCount" class="muted tabular"></span>
+          </div>
+          <div class="sectionhead-actions">
+            <button id="randomizePostsBtn" class="icon-btn" type="button" title="Randomize all pictures and posts" disabled>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <polyline points="16 3 21 3 21 8"></polyline>
+                <line x1="4" y1="20" x2="21" y2="3"></line>
+                <polyline points="21 16 21 21 16 21"></polyline>
+                <line x1="15" y1="15" x2="21" y2="21"></line>
+                <line x1="4" y1="4" x2="9" y2="9"></line>
+              </svg>
+              <span id="randomizePostsLabel">Randomize</span>
+            </button>
+            <button id="resetOrderBtn" class="icon-btn hidden" type="button" title="Restore chronological order">
+              <span>Original order</span>
+            </button>
+          </div>
         </div>
         <div id="postGrid" class="feed"></div>
         <div id="postEmpty" class="empty hidden"></div>

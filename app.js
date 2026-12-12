@@ -51,6 +51,11 @@ let selectedCreator = null;
 let selectedProfileData = null;
 let selectedProfilePostCount = null;
 let posts = [];
+let chronologicalPosts = [];
+let loadedPostOffsets = new Set();
+let remainingRandomOffsets = [];
+let isCreatorPostsShuffled = false;
+let isRandomizingPosts = false;
 let postOffset = 0;
 let isLoadingPosts = false;
 let hasMorePosts = true;
@@ -63,6 +68,7 @@ let bookmarks = { creators: [], posts: [] };
 // Rich lightbox state
 let viewerReturnFocus = null;
 let viewerRequestId = 0;
+let viewerSlideToken = 0;
 let viewerPostList = [];
 let viewerPostIndex = -1;
 let viewerAllowOpenCreator = false;
@@ -382,7 +388,16 @@ function isImageUrl(url) {
   return /\.(jpe?g|png|gif|webp|avif|bmp)(\?|$)/i.test(url);
 }
 
-function getPostFiles(post) {
+function shuffleArray(items) {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function extractBasePostFiles(post) {
   const candidates = [
     ...(post?.file && typeof post.file === "object" ? [post.file] : []),
     ...(Array.isArray(post?.attachments) ? post.attachments : []),
@@ -409,6 +424,22 @@ function getPostFiles(post) {
   }
 
   return result;
+}
+
+function getPostFiles(post) {
+  if (Array.isArray(post?._shuffledFiles) && post._shuffledFiles.length > 0) {
+    return post._shuffledFiles;
+  }
+  return extractBasePostFiles(post);
+}
+
+function shufflePostMediaOrder(post) {
+  const baseFiles = extractBasePostFiles(post);
+  if (baseFiles.length > 1) {
+    post._shuffledFiles = shuffleArray(baseFiles);
+  } else {
+    delete post._shuffledFiles;
+  }
 }
 
 function getPostPreviewInfo(post) {
@@ -1246,11 +1277,17 @@ async function openCreator(service, id, fromTab = activeTab, creatorHint = null)
   selectedProfilePostCount = null;
   postOffset = 0;
   posts = [];
+  chronologicalPosts = [];
+  loadedPostOffsets = new Set();
+  remainingRandomOffsets = [];
+  isCreatorPostsShuffled = false;
+  isRandomizingPosts = false;
 
   $("postCount").textContent = "";
   $("postEmpty").classList.add("hidden");
   $("more").textContent = "Load more posts";
   $("more").disabled = true;
+  syncShuffleControls();
 
   $("directory").classList.add("hidden");
   $("recent").classList.add("hidden");
@@ -1358,9 +1395,152 @@ async function openCreator(service, id, fromTab = activeTab, creatorHint = null)
   }
 }
 
+function syncShuffleControls() {
+  const btn = $("randomizePostsBtn");
+  const label = $("randomizePostsLabel");
+  const resetBtn = $("resetOrderBtn");
+  if (!btn || !label || !resetBtn) return;
+
+  btn.disabled = isLoadingPosts || isRandomizingPosts || posts.length === 0;
+  btn.classList.toggle("active-toggle", isCreatorPostsShuffled);
+  btn.setAttribute("aria-pressed", String(isCreatorPostsShuffled));
+  label.textContent = isRandomizingPosts
+    ? "Shuffling…"
+    : isCreatorPostsShuffled
+      ? "Shuffle again"
+      : "Randomize";
+  resetBtn.classList.toggle("hidden", !isCreatorPostsShuffled);
+  resetBtn.disabled = isLoadingPosts || isRandomizingPosts;
+}
+
+function buildRemainingRandomOffsets() {
+  if (
+    selectedProfilePostCount === null ||
+    selectedProfilePostCount <= POSTS_PAGE_SIZE
+  ) {
+    return [];
+  }
+  const available = [];
+  for (let offset = 0; offset < selectedProfilePostCount; offset += POSTS_PAGE_SIZE) {
+    if (!loadedPostOffsets.has(offset)) {
+      available.push(offset);
+    }
+  }
+  return shuffleArray(available);
+}
+
+function mergeUniquePosts(target, incoming) {
+  const seen = new Set(target.map(getPostKey));
+  const added = [];
+  for (const post of incoming) {
+    const key = getPostKey(post);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    target.push(post);
+    added.push(post);
+  }
+  return added;
+}
+
+async function randomizeCreatorPosts() {
+  if (!selectedCreator || isLoadingPosts || isRandomizingPosts || posts.length === 0) return;
+
+  const expectedCreator = creatorRequestId;
+  const requestId = ++postRequestId;
+  const creator = { ...selectedCreator };
+  const query = $("search").value.trim();
+
+  isRandomizingPosts = true;
+  isCreatorPostsShuffled = true;
+  $("more").disabled = true;
+  syncShuffleControls();
+
+  try {
+    if (!query && selectedProfilePostCount !== null && selectedProfilePostCount > POSTS_PAGE_SIZE) {
+      if (remainingRandomOffsets.length === 0) {
+        remainingRandomOffsets = buildRemainingRandomOffsets();
+      }
+
+      const offsetsToFetch = remainingRandomOffsets.splice(0, 2);
+      if (offsetsToFetch.length > 0) {
+        setStatus("Pulling random posts across this creator's archive…");
+        const results = await Promise.allSettled(
+          offsetsToFetch.map(async (offset) => {
+            const data = await apiGet(
+              `/${encodeURIComponent(creator.service)}/user/${encodeURIComponent(creator.id)}/posts?o=${offset}`,
+            );
+            return { offset, batch: toArray(data) };
+          }),
+        );
+        if (requestId !== postRequestId || expectedCreator !== creatorRequestId) return;
+
+        for (const outcome of results) {
+          if (outcome.status === "fulfilled") {
+            loadedPostOffsets.add(outcome.value.offset);
+            mergeUniquePosts(posts, outcome.value.batch);
+          }
+        }
+      }
+    }
+
+    if (requestId !== postRequestId || expectedCreator !== creatorRequestId) return;
+
+    posts = shuffleArray(posts);
+    for (const post of posts) {
+      shufflePostMediaOrder(post);
+    }
+
+    if (!query && selectedProfilePostCount !== null && selectedProfilePostCount > POSTS_PAGE_SIZE) {
+      hasMorePosts = remainingRandomOffsets.length > 0;
+    }
+
+    isRandomizingPosts = false;
+    $("more").textContent = hasMorePosts ? "Load more random posts" : "No more posts";
+    $("more").disabled = !hasMorePosts;
+    syncShuffleControls();
+    renderPosts();
+    setStatus(`Randomized ${posts.length.toLocaleString()} posts and pictures.`);
+    showToast("Randomized posts & pictures");
+  } catch (error) {
+    if (requestId !== postRequestId || expectedCreator !== creatorRequestId) return;
+    isRandomizingPosts = false;
+    syncShuffleControls();
+    $("more").disabled = !hasMorePosts;
+    setStatus(`Could not randomize posts: ${error.message}`);
+  }
+}
+
+function resetCreatorPostOrder() {
+  if (!selectedCreator || isLoadingPosts || isRandomizingPosts) return;
+
+  isCreatorPostsShuffled = false;
+  for (const post of posts) {
+    delete post._shuffledFiles;
+  }
+  for (const post of chronologicalPosts) {
+    delete post._shuffledFiles;
+  }
+
+  posts = [...chronologicalPosts];
+  const query = $("search").value.trim();
+  hasMorePosts =
+    chronologicalPosts.length > 0 &&
+    chronologicalPosts.length % POSTS_PAGE_SIZE === 0 &&
+    (query.length > 0 ||
+      selectedProfilePostCount === null ||
+      chronologicalPosts.length < selectedProfilePostCount);
+
+  $("more").textContent = hasMorePosts ? "Load more posts" : "No more posts";
+  $("more").disabled = !hasMorePosts;
+  syncShuffleControls();
+  renderPosts();
+  setStatus(`Showing ${posts.length.toLocaleString()} posts in original order.`);
+  showToast("Restored original order");
+}
+
 async function loadPosts(reset = false, expectedCreatorRequest = creatorRequestId) {
   if (!selectedCreator) return;
-  if (!reset && (isLoadingPosts || !hasMorePosts)) return;
+  if (!reset && (isLoadingPosts || isRandomizingPosts || !hasMorePosts)) return;
   if (expectedCreatorRequest !== creatorRequestId) return;
 
   const requestId = ++postRequestId;
@@ -1370,24 +1550,35 @@ async function loadPosts(reset = false, expectedCreatorRequest = creatorRequestI
   if (reset) {
     postOffset = 0;
     posts = [];
+    chronologicalPosts = [];
+    loadedPostOffsets = new Set();
+    remainingRandomOffsets = [];
+    isCreatorPostsShuffled = false;
+    isRandomizingPosts = false;
     hasMorePosts = true;
     $("postEmpty").classList.add("hidden");
     renderPostSkeletons("postGrid", 3);
   }
 
+  const useRandomNextPage = !reset && isCreatorPostsShuffled && !query && remainingRandomOffsets.length > 0;
+  const offsetToFetch = useRandomNextPage ? remainingRandomOffsets.shift() : postOffset;
+
   isLoadingPosts = true;
   $("more").disabled = true;
+  syncShuffleControls();
   setStatus(
     query
       ? reset
         ? `Searching posts for "${query}"…`
         : "Loading more matching posts…"
-      : reset
-        ? "Loading posts…"
-        : "Loading more posts…",
+      : useRandomNextPage
+        ? "Loading more random posts…"
+        : reset
+          ? "Loading posts…"
+          : "Loading more posts…",
   );
 
-  const params = new URLSearchParams({ o: String(postOffset) });
+  const params = new URLSearchParams({ o: String(offsetToFetch) });
   if (query) params.set("q", query);
 
   try {
@@ -1397,21 +1588,52 @@ async function loadPosts(reset = false, expectedCreatorRequest = creatorRequestI
     if (requestId !== postRequestId || expectedCreatorRequest !== creatorRequestId) return;
 
     const batch = toArray(data);
-    posts = reset ? batch : posts.concat(batch);
-    // Coomer requires offset to be a multiple of 50; fewer than 50 items means we reached the end.
-    postOffset += POSTS_PAGE_SIZE;
-    hasMorePosts =
-      batch.length === POSTS_PAGE_SIZE &&
-      (query.length > 0 ||
-        selectedProfilePostCount === null ||
-        posts.length < selectedProfilePostCount);
+    loadedPostOffsets.add(offsetToFetch);
+
+    if (useRandomNextPage) {
+      const shuffledBatch = shuffleArray(batch);
+      for (const post of shuffledBatch) {
+        shufflePostMediaOrder(post);
+      }
+      mergeUniquePosts(posts, shuffledBatch);
+      hasMorePosts = remainingRandomOffsets.length > 0;
+    } else if (isCreatorPostsShuffled) {
+      const shuffledBatch = shuffleArray(batch);
+      for (const post of shuffledBatch) {
+        shufflePostMediaOrder(post);
+      }
+      mergeUniquePosts(posts, shuffledBatch);
+      mergeUniquePosts(chronologicalPosts, batch);
+      postOffset += POSTS_PAGE_SIZE;
+      hasMorePosts =
+        batch.length === POSTS_PAGE_SIZE &&
+        (query.length > 0 ||
+          selectedProfilePostCount === null ||
+          chronologicalPosts.length < selectedProfilePostCount);
+    } else {
+      posts = reset ? batch : posts.concat(batch);
+      chronologicalPosts = reset ? [...batch] : chronologicalPosts.concat(batch);
+      // Coomer requires offset to be a multiple of 50; fewer than 50 items means we reached the end.
+      postOffset += POSTS_PAGE_SIZE;
+      hasMorePosts =
+        batch.length === POSTS_PAGE_SIZE &&
+        (query.length > 0 ||
+          selectedProfilePostCount === null ||
+          chronologicalPosts.length < selectedProfilePostCount);
+    }
 
     renderPosts();
-    $("more").textContent = hasMorePosts ? "Load more posts" : "No more posts";
+    $("more").textContent = hasMorePosts
+      ? isCreatorPostsShuffled
+        ? "Load more random posts"
+        : "Load more posts"
+      : "No more posts";
     setStatus(
       query
         ? `Loaded ${posts.length.toLocaleString()} posts matching "${query}".`
-        : `Loaded ${posts.length.toLocaleString()} posts.`,
+        : isCreatorPostsShuffled
+          ? `Showing ${posts.length.toLocaleString()} randomized posts.`
+          : `Loaded ${posts.length.toLocaleString()} posts.`,
     );
   } catch (error) {
     if (requestId !== postRequestId || expectedCreatorRequest !== creatorRequestId) return;
@@ -1428,6 +1650,7 @@ async function loadPosts(reset = false, expectedCreatorRequest = creatorRequestI
     if (requestId === postRequestId && expectedCreatorRequest === creatorRequestId) {
       isLoadingPosts = false;
       $("more").disabled = !hasMorePosts;
+      syncShuffleControls();
     }
   }
 }
@@ -1441,15 +1664,17 @@ function renderPosts() {
     .join("");
 
   wirePostGrid($("postGrid"), visible, false);
+  syncShuffleControls();
 
   if (mediaTypeFilter !== "all") {
     $("postCount").textContent = `${visible.length.toLocaleString()} ${mediaTypeFilter} in ${posts.length.toLocaleString()} loaded`;
     $("mediaFilterSummary").textContent = `${visible.length.toLocaleString()} shown`;
   } else {
+    const orderLabel = isCreatorPostsShuffled ? " · shuffled" : "";
     $("postCount").textContent =
       !query && selectedProfilePostCount !== null
-        ? `${posts.length.toLocaleString()} of ${selectedProfilePostCount.toLocaleString()} posts`
-        : `${posts.length.toLocaleString()} ${query ? "matching " : ""}posts`;
+        ? `${posts.length.toLocaleString()} of ${selectedProfilePostCount.toLocaleString()} posts${orderLabel}`
+        : `${posts.length.toLocaleString()} ${query ? "matching " : ""}posts${orderLabel}`;
     $("mediaFilterSummary").textContent = "";
   }
 
@@ -1690,9 +1915,60 @@ function syncViewerBookmarkButton() {
   btn.innerHTML = `${saved ? ICONS.bookmarkFilled : ICONS.bookmark}<span class="action-label">${saved ? "Saved" : "Save"}</span>`;
 }
 
+function showViewerFallback(message, originalUrl) {
+  const linkMarkup = isSafeHttpUrl(originalUrl)
+    ? `<a class="icon-btn" href="${escapeHtml(originalUrl)}" target="_blank" rel="noopener noreferrer">Open original file</a>`
+    : "";
+  $("viewerContent").innerHTML = `
+    <div class="viewer-fallback">
+      ${ICONS.image}
+      <span>${escapeHtml(message)}</span>
+      ${linkMarkup}
+    </div>
+  `;
+}
+
+function tryUpgradeViewerImage(currentImg, fullUrl, slideToken) {
+  if (!currentImg || !fullUrl || !isSafeHttpUrl(fullUrl)) return;
+  if (currentImg.dataset.upgradedSrc === fullUrl || currentImg.src === fullUrl) return;
+
+  const hiRes = document.createElement("img");
+  hiRes.referrerPolicy = "no-referrer";
+  hiRes.alt = "";
+  hiRes.dataset.upgradedSrc = fullUrl;
+
+  const commitSwap = () => {
+    if (
+      slideToken !== viewerSlideToken ||
+      $("viewer").classList.contains("hidden") ||
+      !currentImg.isConnected ||
+      hiRes.naturalWidth === 0 ||
+      hiRes.naturalHeight === 0
+    ) {
+      return;
+    }
+    if (viewerZoomed) {
+      hiRes.classList.add("zoomed");
+    }
+    hiRes.addEventListener("click", toggleViewerZoom);
+    currentImg.replaceWith(hiRes);
+  };
+
+  hiRes.onload = () => {
+    if (typeof hiRes.decode === "function") {
+      hiRes.decode().then(commitSwap, commitSwap);
+    } else {
+      commitSwap();
+    }
+  };
+  hiRes.src = fullUrl;
+}
+
 function renderActiveViewerSlide() {
   stopActiveViewerVideos();
   viewerZoomed = false;
+  $("viewerContent").classList.remove("is-zoomed");
+  const slideToken = ++viewerSlideToken;
 
   const totalSlides = viewerFiles.length;
   const current = viewerFiles[viewerSlideIndex];
@@ -1737,12 +2013,46 @@ function renderActiveViewerSlide() {
   if (current.isVideo) {
     $("viewerZoomBtn").classList.add("hidden");
     $("viewerContent").innerHTML = `<video controls playsinline preload="metadata" referrerpolicy="no-referrer" src="${escapeHtml(current.url)}"></video>`;
+    const video = $("viewerContent").querySelector("video");
+    if (video) {
+      video.addEventListener(
+        "error",
+        () => {
+          if (slideToken !== viewerSlideToken) return;
+          showViewerFallback("Video server did not respond. Try opening the original file.", current.url);
+        },
+        { once: true },
+      );
+    }
   } else {
     $("viewerZoomBtn").classList.remove("hidden");
-    $("viewerContent").innerHTML = `<img referrerpolicy="no-referrer" src="${escapeHtml(current.url)}" alt="">`;
+    // Render the fast img.coomer.st thumbnail immediately so the popup is never blank
+    // while Coomer's n*.coomer.st full-res servers load or time out.
+    const initialSrc = current.thumbUrl || current.url;
+    const fullSrc = current.url;
+    $("viewerContent").innerHTML = `<img referrerpolicy="no-referrer" src="${escapeHtml(initialSrc)}" alt="">`;
     const img = $("viewerContent").querySelector("img");
     if (img) {
       img.addEventListener("click", toggleViewerZoom);
+      img.addEventListener("error", () => {
+        if (slideToken !== viewerSlideToken) return;
+        if (fullSrc && img.src !== fullSrc && !img.dataset.triedFull) {
+          img.dataset.triedFull = "1";
+          img.src = fullSrc;
+          return;
+        }
+        if (current.thumbUrl && img.src !== current.thumbUrl && !img.dataset.triedThumb) {
+          img.dataset.triedThumb = "1";
+          img.src = current.thumbUrl;
+          return;
+        }
+        $("viewerZoomBtn").classList.add("hidden");
+        showViewerFallback("Image preview could not be loaded.", fullSrc);
+      });
+
+      if (fullSrc && fullSrc !== initialSrc) {
+        tryUpgradeViewerImage(img, fullSrc, slideToken);
+      }
     }
   }
 
@@ -1793,11 +2103,23 @@ function renderViewerFilmstrip() {
 }
 
 function toggleViewerZoom() {
-  const img = $("viewerContent").querySelector("img");
+  const container = $("viewerContent");
+  const img = container.querySelector("img");
   if (!img) return;
   viewerZoomed = !viewerZoomed;
   img.classList.toggle("zoomed", viewerZoomed);
+  container.classList.toggle("is-zoomed", viewerZoomed);
   $("viewerZoomBtn").setAttribute("aria-pressed", String(viewerZoomed));
+
+  if (viewerZoomed) {
+    requestAnimationFrame(() => {
+      container.scrollLeft = Math.max(0, (container.scrollWidth - container.clientWidth) / 2);
+      container.scrollTop = Math.max(0, (container.scrollHeight - container.clientHeight) / 2);
+    });
+  } else {
+    container.scrollLeft = 0;
+    container.scrollTop = 0;
+  }
 }
 
 function mergeDetailedPostFiles(basePost, detailData) {
@@ -1847,7 +2169,13 @@ async function loadPostIntoLightbox(post) {
   const requestId = ++viewerRequestId;
   viewerActivePost = post;
   viewerFiles = getPostFiles(post);
-  viewerSlideIndex = 0;
+  if (mediaTypeFilter === "videos") {
+    const firstVideoIdx = viewerFiles.findIndex((item) => item.isVideo);
+    viewerSlideIndex = firstVideoIdx >= 0 ? firstVideoIdx : 0;
+  } else {
+    const firstImageIdx = viewerFiles.findIndex((item) => !item.isVideo);
+    viewerSlideIndex = firstImageIdx >= 0 ? firstImageIdx : 0;
+  }
 
   const titleText =
     stripHtmlToText(post.title) || (viewerFiles.length ? "Post media" : "Text post");
@@ -1887,10 +2215,57 @@ async function loadPostIntoLightbox(post) {
       }
 
       const detailedFiles = mergeDetailedPostFiles(post, detail);
-      if (detailedFiles.length > viewerFiles.length) {
-        viewerFiles = detailedFiles;
-        renderViewerFilmstrip();
-        renderActiveViewerSlide();
+      if (detailedFiles.length > 0) {
+        const detailedByPath = new Map(
+          detailedFiles.map((item) => [extractRawFilePath(item.file) || item.url, item]),
+        );
+
+        // Update existing slides with exact CDN server URLs without disturbing shuffled order.
+        let updatedAnyUrl = false;
+        viewerFiles = viewerFiles.map((existing) => {
+          const key = extractRawFilePath(existing.file) || existing.url;
+          const match = detailedByPath.get(key);
+          if (match && match.url !== existing.url) {
+            updatedAnyUrl = true;
+            return { ...existing, url: match.url };
+          }
+          return existing;
+        });
+
+        // Append any extra attachments returned only by the detail endpoint.
+        const existingKeys = new Set(
+          viewerFiles.map((item) => extractRawFilePath(item.file) || item.url),
+        );
+        const extras = detailedFiles.filter(
+          (item) => !existingKeys.has(extractRawFilePath(item.file) || item.url),
+        );
+
+        if (extras.length > 0) {
+          const hadNoFiles = viewerFiles.length === 0;
+          viewerFiles = viewerFiles.concat(extras);
+          renderViewerFilmstrip();
+          if (hadNoFiles) {
+            renderActiveViewerSlide();
+          } else {
+            const totalSlides = viewerFiles.length;
+            $("viewerCounter").textContent =
+              totalSlides > 1 ? `${viewerSlideIndex + 1} / ${totalSlides}` : "";
+            $("prevSlideBtn").classList.toggle("hidden", totalSlides <= 1);
+            $("nextSlideBtn").classList.toggle("hidden", totalSlides <= 1);
+            $("nextSlideBtn").disabled = viewerSlideIndex >= totalSlides - 1;
+          }
+        } else if (updatedAnyUrl) {
+          const activeSlide = viewerFiles[viewerSlideIndex];
+          if (activeSlide && !activeSlide.isVideo) {
+            if (isSafeHttpUrl(activeSlide.url)) {
+              $("viewerDownloadLink").href = activeSlide.url;
+            }
+            const img = $("viewerContent").querySelector("img");
+            if (img) {
+              tryUpgradeViewerImage(img, activeSlide.url, viewerSlideToken);
+            }
+          }
+        }
       }
     } catch {
       // Retain already rendered media if detail enrichment fails.
@@ -1936,8 +2311,10 @@ function stepViewerPost(delta) {
 
 function closeViewer() {
   viewerRequestId += 1;
+  viewerSlideToken += 1;
   stopActiveViewerVideos();
   $("viewerContent").innerHTML = "";
+  $("viewerContent").classList.remove("is-zoomed");
   $("viewerFilmstrip").innerHTML = "";
   $("viewer").classList.add("hidden");
   document.body.style.overflow = "";
@@ -1971,6 +2348,7 @@ function showCreatorsView() {
   creatorRequestId += 1;
   postRequestId += 1;
   isLoadingPosts = false;
+  isRandomizingPosts = false;
   selectedCreator = null;
   clearTimeout(searchDebounceTimer);
 
@@ -1999,6 +2377,7 @@ function showRecentView() {
   creatorRequestId += 1;
   postRequestId += 1;
   isLoadingPosts = false;
+  isRandomizingPosts = false;
   selectedCreator = null;
   clearTimeout(searchDebounceTimer);
 
@@ -2021,6 +2400,7 @@ function showBookmarksView() {
   creatorRequestId += 1;
   postRequestId += 1;
   isLoadingPosts = false;
+  isRandomizingPosts = false;
   selectedCreator = null;
   clearTimeout(searchDebounceTimer);
 
@@ -2131,6 +2511,7 @@ function bindEvents() {
     creatorRequestId += 1;
     postRequestId += 1;
     isLoadingPosts = false;
+    isRandomizingPosts = false;
     selectedCreator = null;
     clearTimeout(searchDebounceTimer);
     $("detail").classList.add("hidden");
@@ -2160,6 +2541,8 @@ function bindEvents() {
   $("moreCreators").addEventListener("click", () => loadCreators({ reset: false }));
   $("moreRecent").addEventListener("click", () => loadRecentMedia({ reset: false }));
   $("more").addEventListener("click", () => loadPosts(false));
+  $("randomizePostsBtn").addEventListener("click", randomizeCreatorPosts);
+  $("resetOrderBtn").addEventListener("click", resetCreatorPostOrder);
 
   // API Proxy Settings (for GitHub Pages / custom Netlify proxy)
   $("openApiConfig").addEventListener("click", () => showApiConfigCard());

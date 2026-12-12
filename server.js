@@ -60,6 +60,7 @@ app.get(["/", "/index.html", "/app.js", "/styles.css"], (req, res) => {
     return res.status(403).send("Forbidden");
   }
   res.setHeader("Content-Type", entry.type);
+  res.setHeader("Cache-Control", "no-cache");
   return res.sendFile(filePath);
 });
 
