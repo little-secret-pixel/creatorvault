@@ -23,8 +23,8 @@
         } catch (e) {}
       })();
     </script>
-    <link rel="stylesheet" href="./styles.css?v=6">
-    <script src="./app.js?v=6" defer></script>
+    <link rel="stylesheet" href="./styles.css?v=8">
+    <script src="./app.js?v=8" defer></script>
   </head>
   <body>
     <header class="topbar">
@@ -268,6 +268,13 @@
               </svg>
               <span class="action-label">Save</span>
             </button>
+            <button id="viewerShareBtn" class="icon-btn" type="button" aria-label="Copy link to post" title="Copy shareable link">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+              </svg>
+              <span class="action-label">Share</span>
+            </button>
             <button id="viewerZoomBtn" class="icon-btn hidden" type="button" aria-label="Toggle zoom" title="Toggle zoom (Z)">
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                 <circle cx="11" cy="11" r="8"></circle>
@@ -338,7 +345,7 @@
               </svg>
             </button>
           </div>
-          <span class="viewer-hints muted">Keys: ← / → navigate · Z zoom · B save · Esc close</span>
+          <span class="viewer-hints muted">Pinch or click to zoom · ← / → navigate · B save · Esc close</span>
         </div>
       </div>
     </div>

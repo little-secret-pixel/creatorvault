@@ -852,6 +852,13 @@ select:focus-visible,
   font-size: 26px;
 }
 
+.profile-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .profile-body h2 {
   margin: 0 0 6px;
   font-size: 24px;
@@ -1001,7 +1008,8 @@ select:focus-visible,
 
 .viewerbox {
   width: min(1040px, 96vw);
-  max-height: 94vh;
+  height: min(840px, 92vh);
+  max-height: 92vh;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 16px;
@@ -1009,12 +1017,15 @@ select:focus-visible,
   display: flex;
   flex-direction: column;
   gap: 12px;
-  overflow: auto;
+  overflow: hidden;
   box-shadow: var(--shadow-modal);
 }
 
 .viewerbox.is-text-only {
   width: min(680px, 94vw);
+  height: auto;
+  max-height: 88vh;
+  overflow: auto;
 }
 
 .viewerhead {
@@ -1051,10 +1062,11 @@ select:focus-visible,
 
 .viewer-stage {
   position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
   background: var(--media-bg);
   border-radius: 12px;
-  min-height: 260px;
-  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1062,42 +1074,54 @@ select:focus-visible,
 }
 
 .viewer-media {
+  position: relative;
   width: 100%;
+  height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: auto;
-  max-height: 68vh;
+  overflow: hidden;
 }
 
-.viewer-media.is-zoomed {
-  align-items: flex-start;
-  justify-content: flex-start;
+.viewer-media.is-image {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.viewer-media.is-video {
+  touch-action: manipulation;
 }
 
 .viewer-media img,
 .viewer-media video {
-  width: auto;
-  height: auto;
+  width: 100%;
+  height: 100%;
   max-width: 100%;
-  max-height: 68vh;
+  max-height: 100%;
   display: block;
-  margin: auto;
   object-fit: contain;
 }
 
 .viewer-media img {
   cursor: zoom-in;
+  transform-origin: center center;
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+  user-select: none;
+  -webkit-user-drag: none;
 }
 
-.viewer-media img.zoomed {
-  max-width: none;
-  max-height: none;
-  min-width: min(160%, 1600px);
-  width: auto;
-  height: auto;
-  margin: 0;
-  cursor: zoom-out;
+.viewer-media.is-zoomed img {
+  cursor: grab;
+}
+
+.viewer-media.is-gesturing img {
+  transition: none;
+}
+
+.viewer-media.is-dragging img {
+  cursor: grabbing;
 }
 
 .viewer-fallback {
@@ -1189,6 +1213,11 @@ select:focus-visible,
   font-size: 14px;
   line-height: 1.55;
   flex-shrink: 0;
+}
+
+.viewer-info:not(.text-only) {
+  max-height: 68px;
+  overflow-y: auto;
 }
 
 .viewer-info.text-only {
@@ -1323,8 +1352,17 @@ select:focus-visible,
 
   .viewerbox {
     width: 100%;
-    max-height: 96vh;
+    height: 92vh;
+    height: 92dvh;
+    max-height: 94vh;
+    max-height: 94dvh;
     padding: 12px;
+  }
+
+  .viewerbox.is-text-only {
+    height: auto;
+    max-height: 92vh;
+    max-height: 92dvh;
   }
 
   .viewer-post-nav {

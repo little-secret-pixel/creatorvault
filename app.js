@@ -15,6 +15,7 @@ const ICONS = {
   file: `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>`,
   bookmark: `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>`,
   bookmarkFilled: `<svg class="icon icon-filled" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>`,
+  link: `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>`,
 };
 
 // Navigation & view state
@@ -22,6 +23,12 @@ let activeTab = "directory";
 let returnTab = "directory";
 let mediaTypeFilter = "all";
 let bookmarksSubTab = "creators";
+
+// URL hash routing & browser history state
+let isApplyingHash = false;
+let lastSyncedHash = "";
+let lightboxPushedHistory = false;
+let routeRequestId = 0;
 
 // API base state (supports local Express, Netlify, Vercel, and GitHub Pages + proxy URL)
 let apiBase = "/api/v1";
@@ -66,6 +73,8 @@ let postRequestId = 0;
 let bookmarks = { creators: [], posts: [] };
 
 // Rich lightbox state
+const MIN_VIEWER_ZOOM = 1;
+const MAX_VIEWER_ZOOM = 5;
 let viewerReturnFocus = null;
 let viewerRequestId = 0;
 let viewerSlideToken = 0;
@@ -75,6 +84,10 @@ let viewerAllowOpenCreator = false;
 let viewerFiles = [];
 let viewerSlideIndex = 0;
 let viewerZoomed = false;
+let viewerZoomScale = 1;
+let viewerPanX = 0;
+let viewerPanY = 0;
+let viewerLastGestureAt = 0;
 let viewerActivePost = null;
 
 // Timers & saved search
@@ -233,6 +246,188 @@ function showToast(message) {
   toastTimer = setTimeout(() => {
     el.classList.add("hidden");
   }, 2400);
+}
+
+async function copyShareableUrl(url, successMessage = "Link copied to clipboard") {
+  const text = String(url || window.location.href);
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(text);
+      showToast(successMessage);
+      return true;
+    }
+  } catch {}
+
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    if (ok) {
+      showToast(successMessage);
+      return true;
+    }
+  } catch {}
+
+  showToast("Copy the link from your browser's address bar");
+  return false;
+}
+
+/* ==========================================================================
+   URL Hash Routing & Browser History
+   ========================================================================== */
+
+const DEFAULT_DOCUMENT_TITLE = "CreatorVault — Creator & Media Explorer";
+
+function updateDocumentTitle(prefix = "") {
+  document.title = prefix ? `${prefix} — CreatorVault` : DEFAULT_DOCUMENT_TITLE;
+}
+
+function encodePostParamForCurrentView(post) {
+  if (!post?.id) return "";
+  if (
+    !$("detail").classList.contains("hidden") &&
+    selectedCreator &&
+    String(post.service || "").toLowerCase() === String(selectedCreator.service || "").toLowerCase() &&
+    String(post.user || "") === String(selectedCreator.id || "")
+  ) {
+    return String(post.id);
+  }
+  if (post.service && post.user && post.id) {
+    return `${post.service}:${post.user}:${post.id}`;
+  }
+  return String(post.id);
+}
+
+function buildHashForCurrentState({ includePost = true } = {}) {
+  const params = new URLSearchParams();
+  const isDetail = !$("detail").classList.contains("hidden") && selectedCreator;
+  const postOpen = includePost && !$("viewer").classList.contains("hidden") && viewerActivePost;
+
+  let base = "#creators";
+  if (isDetail) {
+    base = `#creator/${encodeURIComponent(selectedCreator.service)}/${encodeURIComponent(selectedCreator.id)}`;
+    const q = $("search").value.trim();
+    if (q) params.set("q", q);
+    if (mediaTypeFilter !== "all") params.set("type", mediaTypeFilter);
+  } else if (activeTab === "recent") {
+    base = "#recent";
+    const q = $("search").value.trim();
+    const service = $("service").value.trim();
+    if (q) params.set("q", q);
+    if (service) params.set("service", service);
+    if (mediaTypeFilter !== "all") params.set("type", mediaTypeFilter);
+  } else if (activeTab === "bookmarks") {
+    base = "#bookmarks";
+    if (bookmarksSubTab === "posts") params.set("tab", "posts");
+  } else {
+    base = "#creators";
+    const q = $("search").value.trim();
+    const service = $("service").value.trim();
+    const sort = $("sort").value;
+    if (q) params.set("q", q);
+    if (service) params.set("service", service);
+    if (sort && sort !== "popular") params.set("sort", sort);
+  }
+
+  if (postOpen) {
+    const postParam = encodePostParamForCurrentView(viewerActivePost);
+    if (postParam) params.set("post", postParam);
+  }
+
+  const queryStr = params.toString();
+  return queryStr ? `${base}?${queryStr}` : base;
+}
+
+function syncUrlHash({ replace = false, includePost = true } = {}) {
+  if (isApplyingHash) return;
+  const nextHash = buildHashForCurrentState({ includePost });
+  if (window.location.hash === nextHash) {
+    lastSyncedHash = nextHash;
+    return;
+  }
+  lastSyncedHash = nextHash;
+  try {
+    if (replace) {
+      window.history.replaceState(null, "", nextHash);
+    } else {
+      window.history.pushState(null, "", nextHash);
+    }
+  } catch {
+    window.location.hash = nextHash;
+  }
+}
+
+function parseRouteHash(rawHash = window.location.hash) {
+  const cleaned = String(rawHash || "").replace(/^#/, "");
+  const queryIndex = cleaned.indexOf("?");
+  const pathPart = (queryIndex >= 0 ? cleaned.slice(0, queryIndex) : cleaned).replace(/^\/+/, "");
+  const params = new URLSearchParams(queryIndex >= 0 ? cleaned.slice(queryIndex + 1) : "");
+  const segments = pathPart.split("/").filter(Boolean);
+
+  const safeDecode = (val) => {
+    try {
+      return decodeURIComponent(val);
+    } catch {
+      return val;
+    }
+  };
+
+  if (segments[0] === "creator" && segments[1] && segments[2]) {
+    return {
+      view: "detail",
+      service: safeDecode(segments[1]),
+      id: safeDecode(segments[2]),
+      q: params.get("q") || "",
+      type: ["all", "images", "videos"].includes(params.get("type")) ? params.get("type") : "all",
+      post: params.get("post") || "",
+    };
+  }
+
+  if (segments[0] === "recent") {
+    return {
+      view: "recent",
+      q: params.get("q") || "",
+      service: params.get("service") || "",
+      type: ["all", "images", "videos"].includes(params.get("type")) ? params.get("type") : "all",
+      post: params.get("post") || "",
+    };
+  }
+
+  if (segments[0] === "bookmarks") {
+    return {
+      view: "bookmarks",
+      tab: params.get("tab") === "posts" ? "posts" : "creators",
+      post: params.get("post") || "",
+    };
+  }
+
+  const sortParam = params.get("sort");
+  return {
+    view: "directory",
+    q: params.get("q") || "",
+    service: params.get("service") || "",
+    sort: ["popular", "updated", "name"].includes(sortParam) ? sortParam : "popular",
+    post: params.get("post") || "",
+  };
+}
+
+function ensureServiceOption(serviceValue) {
+  const value = String(serviceValue || "").trim();
+  if (!value) return;
+  const select = $("service");
+  const exists = [...select.options].some((opt) => opt.value === value);
+  if (!exists) {
+    const opt = document.createElement("option");
+    opt.value = value;
+    opt.textContent = value;
+    select.appendChild(opt);
+  }
 }
 
 function escapeHtml(value) {
@@ -1246,14 +1441,20 @@ function wirePostGrid(gridElement, visiblePosts, allowOpenCreator) {
    Creator Profile & Posts View
    ========================================================================== */
 
-async function openCreator(service, id, fromTab = activeTab, creatorHint = null) {
+async function openCreator(
+  service,
+  id,
+  fromTab = activeTab,
+  creatorHint = null,
+  { initialQuery = "", skipHistory = false, replaceHistory = false } = {},
+) {
   if (!service || !id) return;
 
   if ($("detail").classList.contains("hidden")) {
     savedListSearch = $("search").value;
   }
   clearTimeout(searchDebounceTimer);
-  $("search").value = "";
+  $("search").value = initialQuery;
 
   returnTab = fromTab === "recent" ? "recent" : fromTab === "bookmarks" ? "bookmarks" : "directory";
   $("backLabel").textContent =
@@ -1294,6 +1495,10 @@ async function openCreator(service, id, fromTab = activeTab, creatorHint = null)
   $("bookmarks").classList.add("hidden");
   $("detail").classList.remove("hidden");
   syncToolbarForView("detail", creatorHint?.name || "");
+  updateDocumentTitle(creatorHint?.name || id);
+  if (!skipHistory) {
+    syncUrlHash({ replace: replaceHistory, includePost: false });
+  }
   renderProfileSkeleton();
   renderPostSkeletons("postGrid", 3);
   setStatus("Loading creator profile…");
@@ -1315,6 +1520,7 @@ async function openCreator(service, id, fromTab = activeTab, creatorHint = null)
     };
 
     syncToolbarForView("detail", displayName);
+    updateDocumentTitle(displayName);
 
     const initial = String(displayName).slice(0, 1).toUpperCase() || "?";
     const iconUrl = getCreatorIconUrl(service, id);
@@ -1350,19 +1556,30 @@ async function openCreator(service, id, fromTab = activeTab, creatorHint = null)
           <div class="avatar profile-avatar">
             <img loading="eager" referrerpolicy="no-referrer" src="${escapeHtml(iconUrl)}" data-fallback="${escapeHtml(initial)}" alt="">
           </div>
-          <button
-            id="profileBookmarkBtn"
-            type="button"
-            class="icon-btn ${saved ? "bookmarked" : ""}"
-            data-bookmark-creator="1"
-            data-with-label="1"
-            data-service="${escapeHtml(service)}"
-            data-id="${escapeHtml(id)}"
-            aria-pressed="${String(saved)}"
-          >
-            ${saved ? ICONS.bookmarkFilled : ICONS.bookmark}
-            <span>${saved ? "Saved" : "Save creator"}</span>
-          </button>
+          <div class="profile-actions">
+            <button
+              id="profileShareBtn"
+              type="button"
+              class="icon-btn"
+              title="Copy shareable creator link"
+            >
+              ${ICONS.link}
+              <span>Share</span>
+            </button>
+            <button
+              id="profileBookmarkBtn"
+              type="button"
+              class="icon-btn ${saved ? "bookmarked" : ""}"
+              data-bookmark-creator="1"
+              data-with-label="1"
+              data-service="${escapeHtml(service)}"
+              data-id="${escapeHtml(id)}"
+              aria-pressed="${String(saved)}"
+            >
+              ${saved ? ICONS.bookmarkFilled : ICONS.bookmark}
+              <span>${saved ? "Saved" : "Save creator"}</span>
+            </button>
+          </div>
         </div>
         <h2>${escapeHtml(displayName)}</h2>
         <div class="meta-row">
@@ -1377,6 +1594,10 @@ async function openCreator(service, id, fromTab = activeTab, creatorHint = null)
       bannerImg.addEventListener("error", () => bannerImg.remove(), { once: true });
     }
     bindAvatarFallbacks($("profile"));
+    $("profileShareBtn")?.addEventListener("click", () => {
+      const shareUrl = `${window.location.origin}${window.location.pathname}${window.location.search}${buildHashForCurrentState({ includePost: false })}`;
+      copyShareableUrl(shareUrl, "Creator link copied");
+    });
     $("profileBookmarkBtn").addEventListener("click", () => {
       toggleCreatorBookmark(selectedCreator);
     });
@@ -1841,7 +2062,7 @@ function renderBookmarksView() {
           <button type="button" id="goExploreCreators">Browse creators</button>
         </div>
       `;
-      $("goExploreCreators")?.addEventListener("click", showCreatorsView);
+      $("goExploreCreators")?.addEventListener("click", () => showCreatorsView());
       setStatus("No bookmarked creators yet.");
       return;
     }
@@ -1876,7 +2097,7 @@ function renderBookmarksView() {
         <button type="button" id="goExploreRecent">Browse recent media</button>
       </div>
     `;
-    $("goExploreRecent")?.addEventListener("click", showRecentView);
+    $("goExploreRecent")?.addEventListener("click", () => showRecentView());
     setStatus("No bookmarked posts yet.");
     return;
   }
@@ -1916,16 +2137,118 @@ function syncViewerBookmarkButton() {
 }
 
 function showViewerFallback(message, originalUrl) {
+  const container = $("viewerContent");
+  container.classList.remove("is-image", "is-video", "is-zoomed", "is-gesturing", "is-dragging");
   const linkMarkup = isSafeHttpUrl(originalUrl)
     ? `<a class="icon-btn" href="${escapeHtml(originalUrl)}" target="_blank" rel="noopener noreferrer">Open original file</a>`
     : "";
-  $("viewerContent").innerHTML = `
+  container.innerHTML = `
     <div class="viewer-fallback">
       ${ICONS.image}
       <span>${escapeHtml(message)}</span>
       ${linkMarkup}
     </div>
   `;
+}
+
+function getActiveViewerImage() {
+  if ($("viewer").classList.contains("hidden")) return null;
+  return $("viewerContent").querySelector("img");
+}
+
+function getFittedImageSize(img, stageRect) {
+  const nw = img?.naturalWidth || 0;
+  const nh = img?.naturalHeight || 0;
+  if (!nw || !nh || !stageRect.width || !stageRect.height) {
+    return { width: stageRect.width, height: stageRect.height };
+  }
+  const ratio = Math.min(stageRect.width / nw, stageRect.height / nh);
+  return { width: nw * ratio, height: nh * ratio };
+}
+
+function clampViewerPan(panX, panY, scale, img, stageRect) {
+  if (scale <= 1.01 || !img || !stageRect.width || !stageRect.height) {
+    return { x: 0, y: 0 };
+  }
+  const fitted = getFittedImageSize(img, stageRect);
+  const maxX = Math.max(0, (fitted.width * scale - stageRect.width) / 2);
+  const maxY = Math.max(0, (fitted.height * scale - stageRect.height) / 2);
+  return {
+    x: Math.min(maxX, Math.max(-maxX, panX)),
+    y: Math.min(maxY, Math.max(-maxY, panY)),
+  };
+}
+
+function syncViewerZoomButton() {
+  const btn = $("viewerZoomBtn");
+  if (!btn) return;
+  const label = btn.querySelector(".action-label");
+  const zoomed = viewerZoomScale > 1.02;
+  btn.setAttribute("aria-pressed", String(zoomed));
+  btn.classList.toggle("active-toggle", zoomed);
+  if (label) {
+    label.textContent = zoomed ? `${viewerZoomScale.toFixed(1)}×` : "Zoom";
+  }
+}
+
+function applyViewerTransform({ animate = false } = {}) {
+  const container = $("viewerContent");
+  const img = getActiveViewerImage();
+  const isZoomed = viewerZoomScale > 1.02;
+  viewerZoomed = isZoomed;
+
+  container.classList.toggle("is-zoomed", isZoomed);
+  container.classList.toggle("is-gesturing", !animate);
+
+  if (img) {
+    if (!isZoomed) {
+      img.style.transform = "translate3d(0px, 0px, 0) scale(1)";
+    } else {
+      img.style.transform = `translate3d(${viewerPanX.toFixed(2)}px, ${viewerPanY.toFixed(2)}px, 0) scale(${viewerZoomScale.toFixed(4)})`;
+    }
+  }
+
+  syncViewerZoomButton();
+}
+
+function resetViewerZoom({ animate = false } = {}) {
+  viewerZoomScale = 1;
+  viewerPanX = 0;
+  viewerPanY = 0;
+  viewerZoomed = false;
+  $("viewerContent").classList.remove("is-dragging");
+  applyViewerTransform({ animate });
+}
+
+function setViewerZoomAtPoint(nextScale, clientX, clientY, { animate = true } = {}) {
+  const img = getActiveViewerImage();
+  if (!img) return;
+  const clampedScale = Math.min(MAX_VIEWER_ZOOM, Math.max(MIN_VIEWER_ZOOM, nextScale));
+  if (clampedScale <= 1.03) {
+    resetViewerZoom({ animate });
+    return;
+  }
+
+  const container = $("viewerContent");
+  const rect = container.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const ox = (Number.isFinite(clientX) ? clientX : cx) - cx;
+  const oy = (Number.isFinite(clientY) ? clientY : cy) - cy;
+  const ix = (ox - viewerPanX) / viewerZoomScale;
+  const iy = (oy - viewerPanY) / viewerZoomScale;
+  const clamped = clampViewerPan(
+    ox - ix * clampedScale,
+    oy - iy * clampedScale,
+    clampedScale,
+    img,
+    rect,
+  );
+
+  viewerZoomScale = clampedScale;
+  viewerPanX = clamped.x;
+  viewerPanY = clamped.y;
+  applyViewerTransform({ animate });
 }
 
 function tryUpgradeViewerImage(currentImg, fullUrl, slideToken) {
@@ -1947,11 +2270,8 @@ function tryUpgradeViewerImage(currentImg, fullUrl, slideToken) {
     ) {
       return;
     }
-    if (viewerZoomed) {
-      hiRes.classList.add("zoomed");
-    }
-    hiRes.addEventListener("click", toggleViewerZoom);
     currentImg.replaceWith(hiRes);
+    applyViewerTransform({ animate: false });
   };
 
   hiRes.onload = () => {
@@ -1966,8 +2286,9 @@ function tryUpgradeViewerImage(currentImg, fullUrl, slideToken) {
 
 function renderActiveViewerSlide() {
   stopActiveViewerVideos();
-  viewerZoomed = false;
-  $("viewerContent").classList.remove("is-zoomed");
+  const container = $("viewerContent");
+  container.classList.remove("is-image", "is-video", "is-zoomed", "is-gesturing", "is-dragging");
+  resetViewerZoom({ animate: false });
   const slideToken = ++viewerSlideToken;
 
   const totalSlides = viewerFiles.length;
@@ -1987,7 +2308,7 @@ function renderActiveViewerSlide() {
   if (!current) {
     stage?.classList.add("hidden");
     viewerBox?.classList.add("is-text-only");
-    $("viewerContent").innerHTML = "";
+    container.innerHTML = "";
     $("viewerZoomBtn").classList.add("hidden");
     $("viewerDownloadLink").classList.add("hidden");
     $("viewerInfo").classList.add("text-only");
@@ -2011,9 +2332,10 @@ function renderActiveViewerSlide() {
   }
 
   if (current.isVideo) {
+    container.classList.add("is-video");
     $("viewerZoomBtn").classList.add("hidden");
-    $("viewerContent").innerHTML = `<video controls playsinline preload="metadata" referrerpolicy="no-referrer" src="${escapeHtml(current.url)}"></video>`;
-    const video = $("viewerContent").querySelector("video");
+    container.innerHTML = `<video controls playsinline preload="metadata" referrerpolicy="no-referrer" src="${escapeHtml(current.url)}"></video>`;
+    const video = container.querySelector("video");
     if (video) {
       video.addEventListener(
         "error",
@@ -2025,15 +2347,15 @@ function renderActiveViewerSlide() {
       );
     }
   } else {
+    container.classList.add("is-image");
     $("viewerZoomBtn").classList.remove("hidden");
     // Render the fast img.coomer.st thumbnail immediately so the popup is never blank
     // while Coomer's n*.coomer.st full-res servers load or time out.
     const initialSrc = current.thumbUrl || current.url;
     const fullSrc = current.url;
-    $("viewerContent").innerHTML = `<img referrerpolicy="no-referrer" src="${escapeHtml(initialSrc)}" alt="">`;
-    const img = $("viewerContent").querySelector("img");
+    container.innerHTML = `<img referrerpolicy="no-referrer" src="${escapeHtml(initialSrc)}" alt="">`;
+    const img = container.querySelector("img");
     if (img) {
-      img.addEventListener("click", toggleViewerZoom);
       img.addEventListener("error", () => {
         if (slideToken !== viewerSlideToken) return;
         if (fullSrc && img.src !== fullSrc && !img.dataset.triedFull) {
@@ -2102,24 +2424,301 @@ function renderViewerFilmstrip() {
   });
 }
 
-function toggleViewerZoom() {
-  const container = $("viewerContent");
-  const img = container.querySelector("img");
-  if (!img) return;
-  viewerZoomed = !viewerZoomed;
-  img.classList.toggle("zoomed", viewerZoomed);
-  container.classList.toggle("is-zoomed", viewerZoomed);
-  $("viewerZoomBtn").setAttribute("aria-pressed", String(viewerZoomed));
-
-  if (viewerZoomed) {
-    requestAnimationFrame(() => {
-      container.scrollLeft = Math.max(0, (container.scrollWidth - container.clientWidth) / 2);
-      container.scrollTop = Math.max(0, (container.scrollHeight - container.clientHeight) / 2);
-    });
+function toggleViewerZoom(clientX, clientY) {
+  if (!getActiveViewerImage()) return;
+  if (viewerZoomScale > 1.05) {
+    resetViewerZoom({ animate: true });
   } else {
-    container.scrollLeft = 0;
-    container.scrollTop = 0;
+    setViewerZoomAtPoint(2.5, clientX, clientY, { animate: true });
   }
+}
+
+function bindViewerZoomGestures() {
+  const container = $("viewerContent");
+
+  let touchMode = "none"; // "none" | "pinch" | "pan" | "swipe"
+  let pinchStartDist = 1;
+  let pinchStartScale = 1;
+  let pinchStartPanX = 0;
+  let pinchStartPanY = 0;
+  let pinchStartMidX = 0;
+  let pinchStartMidY = 0;
+
+  let panStartX = 0;
+  let panStartY = 0;
+  let panOriginX = 0;
+  let panOriginY = 0;
+  let swipeStartX = 0;
+  let swipeStartY = 0;
+  let touchMoved = false;
+
+  let mouseDown = false;
+  let mouseDragged = false;
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let dragOriginX = 0;
+  let dragOriginY = 0;
+
+  const beginPinch = (t0, t1) => {
+    touchMode = "pinch";
+    pinchStartDist = Math.max(1, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+    pinchStartMidX = (t0.clientX + t1.clientX) / 2;
+    pinchStartMidY = (t0.clientY + t1.clientY) / 2;
+    pinchStartScale = viewerZoomScale;
+    pinchStartPanX = viewerPanX;
+    pinchStartPanY = viewerPanY;
+    touchMoved = true;
+    viewerLastGestureAt = Date.now();
+  };
+
+  container.addEventListener(
+    "touchstart",
+    (event) => {
+      if (!getActiveViewerImage()) return;
+      viewerLastGestureAt = Date.now();
+
+      if (event.touches.length === 2) {
+        event.preventDefault();
+        beginPinch(event.touches[0], event.touches[1]);
+      } else if (event.touches.length === 1) {
+        const t = event.touches[0];
+        touchMode = viewerZoomScale > 1.02 ? "pan" : "swipe";
+        panStartX = t.clientX;
+        panStartY = t.clientY;
+        swipeStartX = t.clientX;
+        swipeStartY = t.clientY;
+        panOriginX = viewerPanX;
+        panOriginY = viewerPanY;
+        touchMoved = false;
+        if (touchMode === "pan") {
+          event.preventDefault();
+        }
+      }
+    },
+    { passive: false },
+  );
+
+  container.addEventListener(
+    "touchmove",
+    (event) => {
+      const img = getActiveViewerImage();
+      if (!img) return;
+      viewerLastGestureAt = Date.now();
+
+      if (event.touches.length === 2) {
+        event.preventDefault();
+        const t0 = event.touches[0];
+        const t1 = event.touches[1];
+        if (touchMode !== "pinch") {
+          beginPinch(t0, t1);
+          return;
+        }
+        const dist = Math.max(1, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+        const midX = (t0.clientX + t1.clientX) / 2;
+        const midY = (t0.clientY + t1.clientY) / 2;
+        const rect = container.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+
+        const nextScale = Math.min(
+          MAX_VIEWER_ZOOM,
+          Math.max(MIN_VIEWER_ZOOM, pinchStartScale * (dist / pinchStartDist)),
+        );
+        const ox = pinchStartMidX - cx;
+        const oy = pinchStartMidY - cy;
+        const ix = (ox - pinchStartPanX) / pinchStartScale;
+        const iy = (oy - pinchStartPanY) / pinchStartScale;
+        const nx = midX - cx;
+        const ny = midY - cy;
+        const clamped = clampViewerPan(
+          nx - ix * nextScale,
+          ny - iy * nextScale,
+          nextScale,
+          img,
+          rect,
+        );
+
+        viewerZoomScale = nextScale;
+        viewerPanX = clamped.x;
+        viewerPanY = clamped.y;
+        applyViewerTransform({ animate: false });
+      } else if (event.touches.length === 1) {
+        const t = event.touches[0];
+        const dx = t.clientX - panStartX;
+        const dy = t.clientY - panStartY;
+        if (Math.hypot(dx, dy) > 6) {
+          touchMoved = true;
+        }
+
+        if (touchMode === "pan") {
+          event.preventDefault();
+          const rect = container.getBoundingClientRect();
+          const clamped = clampViewerPan(
+            panOriginX + dx,
+            panOriginY + dy,
+            viewerZoomScale,
+            img,
+            rect,
+          );
+          viewerPanX = clamped.x;
+          viewerPanY = clamped.y;
+          applyViewerTransform({ animate: false });
+        }
+      }
+    },
+    { passive: false },
+  );
+
+  const handleTouchEnd = (event) => {
+    const img = getActiveViewerImage();
+    if (!img) {
+      touchMode = "none";
+      return;
+    }
+
+    viewerLastGestureAt = Date.now();
+
+    if (event.touches.length === 1 && touchMode === "pinch") {
+      const t = event.touches[0];
+      touchMode = viewerZoomScale > 1.02 ? "pan" : "none";
+      panStartX = t.clientX;
+      panStartY = t.clientY;
+      panOriginX = viewerPanX;
+      panOriginY = viewerPanY;
+      return;
+    }
+
+    if (event.touches.length === 0) {
+      if (touchMode === "pinch") {
+        if (viewerZoomScale < 1.06) {
+          resetViewerZoom({ animate: true });
+        } else {
+          applyViewerTransform({ animate: true });
+        }
+      } else if (touchMode === "pan") {
+        if (!touchMoved) {
+          resetViewerZoom({ animate: true });
+        } else {
+          applyViewerTransform({ animate: true });
+        }
+      } else if (touchMode === "swipe") {
+        const changed = event.changedTouches[0];
+        if (changed && touchMoved) {
+          const dx = changed.clientX - swipeStartX;
+          const dy = changed.clientY - swipeStartY;
+          if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4 && viewerFiles.length > 1) {
+            stepViewerSlide(dx < 0 ? 1 : -1);
+          }
+        } else if (changed && !touchMoved) {
+          toggleViewerZoom(changed.clientX, changed.clientY);
+        }
+      }
+      touchMode = "none";
+    }
+  };
+
+  container.addEventListener("touchend", handleTouchEnd, { passive: true });
+  container.addEventListener("touchcancel", handleTouchEnd, { passive: true });
+
+  // Prevent Safari WebKit's native page pinch-zoom inside the image stage
+  container.addEventListener(
+    "gesturestart",
+    (event) => {
+      if (getActiveViewerImage()) event.preventDefault();
+    },
+    { passive: false },
+  );
+  container.addEventListener(
+    "gesturechange",
+    (event) => {
+      if (getActiveViewerImage()) event.preventDefault();
+    },
+    { passive: false },
+  );
+
+  // Trackpad two-finger pinch (ctrlKey + wheel) & two-finger trackpad pan when zoomed
+  container.addEventListener(
+    "wheel",
+    (event) => {
+      const img = getActiveViewerImage();
+      if (!img) return;
+
+      if (event.ctrlKey) {
+        event.preventDefault();
+        const factor = Math.exp(-event.deltaY * 0.01);
+        setViewerZoomAtPoint(viewerZoomScale * factor, event.clientX, event.clientY, {
+          animate: false,
+        });
+      } else if (viewerZoomScale > 1.02) {
+        event.preventDefault();
+        const rect = container.getBoundingClientRect();
+        const clamped = clampViewerPan(
+          viewerPanX - event.deltaX,
+          viewerPanY - event.deltaY,
+          viewerZoomScale,
+          img,
+          rect,
+        );
+        viewerPanX = clamped.x;
+        viewerPanY = clamped.y;
+        applyViewerTransform({ animate: false });
+      }
+    },
+    { passive: false },
+  );
+
+  // Mouse drag to pan when zoomed
+  container.addEventListener("mousedown", (event) => {
+    if (event.button !== 0 || !getActiveViewerImage()) return;
+    mouseDown = true;
+    mouseDragged = false;
+    dragStartX = event.clientX;
+    dragStartY = event.clientY;
+    dragOriginX = viewerPanX;
+    dragOriginY = viewerPanY;
+    event.preventDefault();
+  });
+
+  window.addEventListener("mousemove", (event) => {
+    if (!mouseDown) return;
+    const img = getActiveViewerImage();
+    if (!img) {
+      mouseDown = false;
+      return;
+    }
+    const dx = event.clientX - dragStartX;
+    const dy = event.clientY - dragStartY;
+    if (viewerZoomScale > 1.02 && Math.hypot(dx, dy) > 4) {
+      mouseDragged = true;
+      container.classList.add("is-dragging");
+      const rect = container.getBoundingClientRect();
+      const clamped = clampViewerPan(
+        dragOriginX + dx,
+        dragOriginY + dy,
+        viewerZoomScale,
+        img,
+        rect,
+      );
+      viewerPanX = clamped.x;
+      viewerPanY = clamped.y;
+      applyViewerTransform({ animate: false });
+    }
+  });
+
+  window.addEventListener("mouseup", () => {
+    if (!mouseDown) return;
+    mouseDown = false;
+    container.classList.remove("is-dragging");
+    if (mouseDragged) {
+      viewerLastGestureAt = Date.now();
+    }
+  });
+
+  container.addEventListener("click", (event) => {
+    if (!getActiveViewerImage()) return;
+    if (Date.now() - viewerLastGestureAt < 500) return;
+    toggleViewerZoom(event.clientX, event.clientY);
+  });
 }
 
 function mergeDetailedPostFiles(basePost, detailData) {
@@ -2273,7 +2872,12 @@ async function loadPostIntoLightbox(post) {
   }
 }
 
-function openLightbox(list, index, allowOpenCreator = false) {
+function openLightbox(
+  list,
+  index,
+  allowOpenCreator = false,
+  { fromHash = false } = {},
+) {
   const safeList = Array.isArray(list) ? list : [];
   const post = safeList[index];
   if (!post) return;
@@ -2286,6 +2890,14 @@ function openLightbox(list, index, allowOpenCreator = false) {
   $("viewer").classList.remove("hidden");
   document.body.style.overflow = "hidden";
   loadPostIntoLightbox(post);
+
+  if (!fromHash) {
+    lightboxPushedHistory = true;
+    syncUrlHash({ replace: false, includePost: true });
+  } else {
+    lightboxPushedHistory = false;
+  }
+
   $("closeViewer").focus();
 }
 
@@ -2304,21 +2916,37 @@ function stepViewerPost(delta) {
   if (next >= 0 && next < viewerPostList.length) {
     viewerPostIndex = next;
     loadPostIntoLightbox(viewerPostList[next]);
+    syncUrlHash({ replace: true, includePost: true });
     return true;
   }
   return false;
 }
 
-function closeViewer() {
+function closeViewer({ fromHash = false, skipHistory = false } = {}) {
+  const wasOpen = !$("viewer").classList.contains("hidden");
+  const hadPushed = lightboxPushedHistory;
+  lightboxPushedHistory = false;
+
   viewerRequestId += 1;
   viewerSlideToken += 1;
   stopActiveViewerVideos();
   $("viewerContent").innerHTML = "";
-  $("viewerContent").classList.remove("is-zoomed");
+  $("viewerContent").classList.remove("is-image", "is-video", "is-zoomed", "is-gesturing", "is-dragging");
+  resetViewerZoom({ animate: false });
   $("viewerFilmstrip").innerHTML = "";
   $("viewer").classList.add("hidden");
   document.body.style.overflow = "";
   viewerActivePost = null;
+
+  if (wasOpen && !fromHash && !skipHistory) {
+    const parentHash = buildHashForCurrentState({ includePost: false });
+    if (hadPushed) {
+      lastSyncedHash = parentHash;
+      window.history.back();
+    } else {
+      syncUrlHash({ replace: true, includePost: false });
+    }
+  }
 
   if (viewerReturnFocus && typeof viewerReturnFocus.focus === "function") {
     viewerReturnFocus.focus();
@@ -2327,10 +2955,10 @@ function closeViewer() {
 }
 
 /* ==========================================================================
-   View Switching
+   View Switching & Hash Route Hydration
    ========================================================================== */
 
-function setMediaTypeFilter(nextType) {
+function setMediaTypeFilter(nextType, { skipHistory = false } = {}) {
   if (!["all", "images", "videos"].includes(nextType)) return;
   mediaTypeFilter = nextType;
   syncMediaTypeButtons();
@@ -2340,9 +2968,13 @@ function setMediaTypeFilter(nextType) {
   } else if (!$("recent").classList.contains("hidden")) {
     renderRecentMedia();
   }
+
+  if (!skipHistory) {
+    syncUrlHash({ replace: true, includePost: false });
+  }
 }
 
-function showCreatorsView() {
+function showCreatorsView({ skipHistory = false, replaceHistory = false, forceReload = false } = {}) {
   const wasInDetail = !$("detail").classList.contains("hidden");
   activeTab = "directory";
   creatorRequestId += 1;
@@ -2352,7 +2984,7 @@ function showCreatorsView() {
   selectedCreator = null;
   clearTimeout(searchDebounceTimer);
 
-  if (wasInDetail) {
+  if (wasInDetail && !skipHistory) {
     $("search").value = returnTab === "directory" ? savedListSearch : "";
   }
 
@@ -2362,16 +2994,21 @@ function showCreatorsView() {
   $("detail").classList.add("hidden");
   syncNavTabs("directory");
   syncToolbarForView("directory");
+  updateDocumentTitle("");
 
-  if (!creators.length || (wasInDetail && returnTab !== "directory")) {
-    loadCreators({ reset: true });
-  } else {
-    renderCreatorCards(false);
-    setStatus(`Loaded ${creatorDirectoryTotal.toLocaleString()} creators.`);
+  if (!skipHistory) {
+    syncUrlHash({ replace: replaceHistory, includePost: false });
   }
+
+  if (forceReload || !creators.length || (wasInDetail && returnTab !== "directory")) {
+    return loadCreators({ reset: true });
+  }
+  renderCreatorCards(false);
+  setStatus(`Loaded ${creatorDirectoryTotal.toLocaleString()} creators.`);
+  return Promise.resolve();
 }
 
-function showRecentView() {
+function showRecentView({ skipHistory = false, replaceHistory = false } = {}) {
   const wasInDetail = !$("detail").classList.contains("hidden");
   activeTab = "recent";
   creatorRequestId += 1;
@@ -2381,7 +3018,7 @@ function showRecentView() {
   selectedCreator = null;
   clearTimeout(searchDebounceTimer);
 
-  if (wasInDetail) {
+  if (wasInDetail && !skipHistory) {
     $("search").value = returnTab === "recent" ? savedListSearch : "";
   }
 
@@ -2391,11 +3028,16 @@ function showRecentView() {
   $("recent").classList.remove("hidden");
   syncNavTabs("recent");
   syncToolbarForView("recent");
+  updateDocumentTitle("Recent Media");
 
-  loadRecentMedia({ reset: true });
+  if (!skipHistory) {
+    syncUrlHash({ replace: replaceHistory, includePost: false });
+  }
+
+  return loadRecentMedia({ reset: true });
 }
 
-function showBookmarksView() {
+function showBookmarksView({ skipHistory = false, replaceHistory = false } = {}) {
   activeTab = "bookmarks";
   creatorRequestId += 1;
   postRequestId += 1;
@@ -2410,7 +3052,160 @@ function showBookmarksView() {
   $("bookmarks").classList.remove("hidden");
   syncNavTabs("bookmarks");
   syncToolbarForView("bookmarks");
+  updateDocumentTitle("Bookmarks");
   renderBookmarksView();
+
+  if (!skipHistory) {
+    syncUrlHash({ replace: replaceHistory, includePost: false });
+  }
+}
+
+async function openDeepLinkedPost(route, expectedRouteId) {
+  if (!route.post) return;
+
+  let service = "";
+  let user = "";
+  let postId = "";
+
+  if (route.view === "detail" && !route.post.includes(":")) {
+    service = route.service;
+    user = route.id;
+    postId = route.post;
+  } else {
+    const parts = route.post.split(":");
+    if (parts.length >= 3) {
+      service = parts[0];
+      user = parts[1];
+      postId = parts.slice(2).join(":");
+    } else if (route.view === "detail") {
+      service = route.service;
+      user = route.id;
+      postId = route.post;
+    }
+  }
+
+  if (!postId) return;
+
+  const list =
+    route.view === "detail"
+      ? posts.filter((item) => matchesMediaTypeFilter(item))
+      : route.view === "recent"
+        ? recentPosts.filter((item) => {
+            const selectedService = $("service").value.toLowerCase();
+            const matchesService =
+              !selectedService || String(item.service || "").toLowerCase() === selectedService;
+            return matchesService && matchesMediaTypeFilter(item);
+          })
+        : bookmarks.posts;
+
+  const allowOpenCreator = route.view !== "detail";
+  const matchIdx = list.findIndex((item) => {
+    const idMatch = String(item.id || "") === String(postId);
+    if (!idMatch) return false;
+    if (!service || !user) return true;
+    return (
+      String(item.service || "").toLowerCase() === String(service).toLowerCase() &&
+      String(item.user || "") === String(user)
+    );
+  });
+
+  if (matchIdx >= 0) {
+    if (expectedRouteId !== routeRequestId) return;
+    openLightbox(list, matchIdx, allowOpenCreator, { fromHash: true });
+    return;
+  }
+
+  if (!service || !user) return;
+
+  try {
+    const detail = await apiGet(
+      `/${encodeURIComponent(service)}/user/${encodeURIComponent(user)}/post/${encodeURIComponent(postId)}`,
+    );
+    if (expectedRouteId !== routeRequestId) return;
+    const postObj = detail?.post || detail;
+    if (postObj && postObj.id) {
+      openLightbox([postObj], 0, allowOpenCreator, { fromHash: true });
+    }
+  } catch {
+    // Post no longer available or unreachable; keep underlying view open.
+  }
+}
+
+async function applyRouteFromHash({ isInitial = false } = {}) {
+  const currentHash = window.location.hash;
+  if (!isInitial && currentHash === lastSyncedHash) return;
+
+  const expectedRouteId = ++routeRequestId;
+  const route = parseRouteHash(currentHash);
+  isApplyingHash = true;
+
+  try {
+    // Close any open lightbox if the target route has no ?post=
+    if (!route.post && !$("viewer").classList.contains("hidden")) {
+      closeViewer({ fromHash: true });
+    }
+
+    if (route.view === "detail") {
+      mediaTypeFilter = route.type;
+      syncMediaTypeButtons();
+
+      const sameCreatorOpen =
+        !isInitial &&
+        !$("detail").classList.contains("hidden") &&
+        selectedCreator &&
+        String(selectedCreator.service).toLowerCase() === String(route.service).toLowerCase() &&
+        String(selectedCreator.id) === String(route.id) &&
+        $("search").value.trim() === route.q;
+
+      if (sameCreatorOpen) {
+        renderPosts();
+        if (route.post) {
+          await openDeepLinkedPost(route, expectedRouteId);
+        }
+      } else {
+        await openCreator(route.service, route.id, activeTab, null, {
+          initialQuery: route.q,
+          skipHistory: true,
+        });
+        if (expectedRouteId === routeRequestId && route.post) {
+          await openDeepLinkedPost(route, expectedRouteId);
+        }
+      }
+    } else if (route.view === "recent") {
+      $("search").value = route.q;
+      ensureServiceOption(route.service);
+      $("service").value = route.service;
+      mediaTypeFilter = route.type;
+      syncMediaTypeButtons();
+      await showRecentView({ skipHistory: true });
+      if (expectedRouteId === routeRequestId && route.post) {
+        await openDeepLinkedPost(route, expectedRouteId);
+      }
+    } else if (route.view === "bookmarks") {
+      bookmarksSubTab = route.tab;
+      showBookmarksView({ skipHistory: true });
+      if (expectedRouteId === routeRequestId && route.post) {
+        await openDeepLinkedPost(route, expectedRouteId);
+      }
+    } else {
+      $("search").value = route.q;
+      ensureServiceOption(route.service);
+      $("service").value = route.service;
+      $("sort").value = route.sort;
+      await showCreatorsView({ skipHistory: true, forceReload: true });
+    }
+  } finally {
+    isApplyingHash = false;
+    const normalizedHash = buildHashForCurrentState({ includePost: Boolean(route.post) });
+    lastSyncedHash = normalizedHash;
+    if (isInitial && !window.location.hash) {
+      try {
+        window.history.replaceState(null, "", normalizedHash);
+      } catch {}
+    } else {
+      lastSyncedHash = window.location.hash || normalizedHash;
+    }
+  }
 }
 
 /* ==========================================================================
@@ -2429,9 +3224,9 @@ function bindEvents() {
     showToast(`Switched to ${next} theme`);
   });
 
-  $("creatorsTab").addEventListener("click", showCreatorsView);
-  $("mediaTab").addEventListener("click", showRecentView);
-  $("bookmarksTab").addEventListener("click", showBookmarksView);
+  $("creatorsTab").addEventListener("click", () => showCreatorsView());
+  $("mediaTab").addEventListener("click", () => showRecentView());
+  $("bookmarksTab").addEventListener("click", () => showBookmarksView());
 
   $("bookmarksSubControl")
     .querySelectorAll("[data-bookmark-tab]")
@@ -2439,6 +3234,7 @@ function bindEvents() {
       btn.addEventListener("click", () => {
         bookmarksSubTab = btn.dataset.bookmarkTab;
         renderBookmarksView();
+        syncUrlHash({ replace: true, includePost: false });
       });
     });
 
@@ -2454,6 +3250,7 @@ function bindEvents() {
     syncSearchClearButton();
     clearTimeout(searchDebounceTimer);
     searchDebounceTimer = setTimeout(() => {
+      syncUrlHash({ replace: true, includePost: false });
       if (!$("detail").classList.contains("hidden")) {
         loadPosts(true);
         return;
@@ -2473,6 +3270,7 @@ function bindEvents() {
     syncSearchClearButton();
     $("search").focus();
     clearTimeout(searchDebounceTimer);
+    syncUrlHash({ replace: true, includePost: false });
     if (!$("detail").classList.contains("hidden")) {
       loadPosts(true);
     } else if (!$("directory").classList.contains("hidden")) {
@@ -2483,6 +3281,7 @@ function bindEvents() {
   });
 
   $("service").addEventListener("change", () => {
+    syncUrlHash({ replace: true, includePost: false });
     if (!$("directory").classList.contains("hidden")) {
       loadCreators({ reset: true });
     } else if (!$("recent").classList.contains("hidden")) {
@@ -2491,6 +3290,7 @@ function bindEvents() {
   });
 
   $("sort").addEventListener("change", () => {
+    syncUrlHash({ replace: true, includePost: false });
     if (!$("directory").classList.contains("hidden")) {
       loadCreators({ reset: true });
     }
@@ -2522,19 +3322,33 @@ function bindEvents() {
       $("recent").classList.remove("hidden");
       syncNavTabs("recent");
       syncToolbarForView("recent");
-      renderRecentMedia();
+      updateDocumentTitle("Recent Media");
+      syncUrlHash({ replace: false, includePost: false });
+      if (recentPosts.length) {
+        renderRecentMedia();
+      } else {
+        loadRecentMedia({ reset: true });
+      }
     } else if (returnTab === "bookmarks") {
       activeTab = "bookmarks";
       $("bookmarks").classList.remove("hidden");
       syncNavTabs("bookmarks");
       syncToolbarForView("bookmarks");
+      updateDocumentTitle("Bookmarks");
+      syncUrlHash({ replace: false, includePost: false });
       renderBookmarksView();
     } else {
       activeTab = "directory";
       $("directory").classList.remove("hidden");
       syncNavTabs("directory");
       syncToolbarForView("directory");
-      renderCreatorCards(false);
+      updateDocumentTitle("");
+      syncUrlHash({ replace: false, includePost: false });
+      if (creators.length) {
+        renderCreatorCards(false);
+      } else {
+        loadCreators({ reset: true });
+      }
     }
   });
 
@@ -2595,26 +3409,41 @@ function bindEvents() {
     }
   });
 
-  // Lightbox controls
+  // Lightbox controls & multi-touch pinch zoom
+  bindViewerZoomGestures();
   $("viewerBookmarkBtn").addEventListener("click", () => {
     if (viewerActivePost) togglePostBookmark(viewerActivePost);
   });
-  $("viewerZoomBtn").addEventListener("click", toggleViewerZoom);
+  $("viewerShareBtn").addEventListener("click", () => {
+    const shareUrl = `${window.location.origin}${window.location.pathname}${window.location.search}${buildHashForCurrentState({ includePost: true })}`;
+    copyShareableUrl(shareUrl, "Post link copied");
+  });
+  $("viewerZoomBtn").addEventListener("click", () => toggleViewerZoom());
   $("viewerCreatorBtn").addEventListener("click", () => {
     const post = viewerActivePost;
-    closeViewer();
+    const replaceLightboxEntry = lightboxPushedHistory;
+    closeViewer({ skipHistory: true });
     if (post?.service && post?.user) {
-      openCreator(String(post.service), String(post.user), activeTab);
+      openCreator(String(post.service), String(post.user), activeTab, null, {
+        replaceHistory: replaceLightboxEntry,
+      });
     }
   });
   $("prevSlideBtn").addEventListener("click", () => stepViewerSlide(-1));
   $("nextSlideBtn").addEventListener("click", () => stepViewerSlide(1));
   $("prevPostBtn").addEventListener("click", () => stepViewerPost(-1));
   $("nextPostBtn").addEventListener("click", () => stepViewerPost(1));
-  $("closeViewer").addEventListener("click", closeViewer);
+  $("closeViewer").addEventListener("click", () => closeViewer());
 
   $("viewer").addEventListener("click", (event) => {
     if (event.target === $("viewer")) closeViewer();
+  });
+
+  window.addEventListener("popstate", () => {
+    applyRouteFromHash({ isInitial: false });
+  });
+  window.addEventListener("hashchange", () => {
+    applyRouteFromHash({ isInitial: false });
   });
 
   document.addEventListener("keydown", (event) => {
@@ -2649,6 +3478,24 @@ function bindEvents() {
     if (event.key.toLowerCase() === "z" && !event.metaKey && !event.ctrlKey) {
       event.preventDefault();
       toggleViewerZoom();
+      return;
+    }
+
+    if ((event.key === "+" || event.key === "=") && !event.metaKey && !event.ctrlKey) {
+      event.preventDefault();
+      setViewerZoomAtPoint(viewerZoomScale + 0.5, undefined, undefined, { animate: true });
+      return;
+    }
+
+    if (event.key === "-" && !event.metaKey && !event.ctrlKey) {
+      event.preventDefault();
+      setViewerZoomAtPoint(viewerZoomScale - 0.5, undefined, undefined, { animate: true });
+      return;
+    }
+
+    if (event.key === "0" && !event.metaKey && !event.ctrlKey) {
+      event.preventDefault();
+      resetViewerZoom({ animate: true });
       return;
     }
 
@@ -2695,4 +3542,4 @@ syncNavTabs("directory");
 syncToolbarForView("directory");
 syncMediaTypeButtons();
 bindEvents();
-loadCreators({ reset: true });
+applyRouteFromHash({ isInitial: true });
