@@ -2034,18 +2034,6 @@ function clampViewerPan(panX, panY, scale, img, stageRect) {
   };
 }
 
-function syncViewerZoomButton() {
-  const btn = $("viewerZoomBtn");
-  if (!btn) return;
-  const label = btn.querySelector(".action-label");
-  const zoomed = viewerZoomScale > 1.02;
-  btn.setAttribute("aria-pressed", String(zoomed));
-  btn.classList.toggle("active-toggle", zoomed);
-  if (label) {
-    label.textContent = zoomed ? `${viewerZoomScale.toFixed(1)}×` : "Zoom";
-  }
-}
-
 function applyViewerTransform({ animate = false } = {}) {
   const container = $("viewerContent");
   const img = getActiveViewerImage();
@@ -2062,8 +2050,6 @@ function applyViewerTransform({ animate = false } = {}) {
       img.style.transform = `translate3d(${viewerPanX.toFixed(2)}px, ${viewerPanY.toFixed(2)}px, 0) scale(${viewerZoomScale.toFixed(4)})`;
     }
   }
-
-  syncViewerZoomButton();
 }
 
 function resetViewerZoom({ animate = false } = {}) {
@@ -2164,7 +2150,6 @@ function renderActiveViewerSlide() {
     stage?.classList.add("hidden");
     viewerBox?.classList.add("is-text-only");
     container.innerHTML = "";
-    $("viewerZoomBtn").classList.add("hidden");
     $("viewerDownloadLink").classList.add("hidden");
     $("viewerInfo").classList.add("text-only");
     if (!$("viewerInfo").textContent.trim()) {
@@ -2188,7 +2173,6 @@ function renderActiveViewerSlide() {
 
   if (current.isVideo) {
     container.classList.add("is-video");
-    $("viewerZoomBtn").classList.add("hidden");
     container.innerHTML = `<video controls playsinline preload="metadata" referrerpolicy="no-referrer" src="${escapeHtml(current.url)}"></video>`;
     const video = container.querySelector("video");
     if (video) {
@@ -2203,7 +2187,6 @@ function renderActiveViewerSlide() {
     }
   } else {
     container.classList.add("is-image");
-    $("viewerZoomBtn").classList.remove("hidden");
     // Render the fast img.coomer.st thumbnail immediately so the popup is never blank
     // while Coomer's n*.coomer.st full-res servers load or time out.
     const initialSrc = current.thumbUrl || current.url;
@@ -2223,7 +2206,6 @@ function renderActiveViewerSlide() {
           img.src = current.thumbUrl;
           return;
         }
-        $("viewerZoomBtn").classList.add("hidden");
         showViewerFallback("Image preview could not be loaded.", fullSrc);
       });
 
@@ -3190,11 +3172,6 @@ function bindEvents() {
   $("viewerBookmarkBtn").addEventListener("click", () => {
     if (viewerActivePost) togglePostBookmark(viewerActivePost);
   });
-  $("viewerShareBtn").addEventListener("click", () => {
-    const shareUrl = `${window.location.origin}${window.location.pathname}${window.location.search}${buildHashForCurrentState({ includePost: true })}`;
-    copyShareableUrl(shareUrl, "Post link copied");
-  });
-  $("viewerZoomBtn").addEventListener("click", () => toggleViewerZoom());
   $("viewerCreatorBtn").addEventListener("click", () => {
     const post = viewerActivePost;
     const replaceLightboxEntry = lightboxPushedHistory;
