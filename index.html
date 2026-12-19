@@ -23,8 +23,8 @@
         } catch (e) {}
       })();
     </script>
-    <link rel="stylesheet" href="./styles.css?v=10">
-    <script src="./app.js?v=10" defer></script>
+    <link rel="stylesheet" href="./styles.css?v=11">
+    <script src="./app.js?v=11" defer></script>
   </head>
   <body>
     <header class="topbar">
@@ -242,6 +242,18 @@
     <div id="viewer" class="viewer hidden" role="dialog" aria-modal="true" aria-labelledby="viewerTitle">
       <div class="viewerbox">
         <div class="viewerhead">
+          <div class="viewer-slide-nav">
+            <button id="prevSlideBtn" class="slide-nav-btn hidden" type="button" aria-label="Previous file" title="Previous file (←)">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <polyline points="15 18 9 12 15 6"></polyline>
+              </svg>
+            </button>
+            <button id="nextSlideBtn" class="slide-nav-btn hidden" type="button" aria-label="Next file" title="Next file (→)">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <polyline points="9 18 15 12 9 6"></polyline>
+              </svg>
+            </button>
+          </div>
           <div class="viewer-heading">
             <strong id="viewerTitle">Media</strong>
             <span id="viewerCounter" class="muted tabular"></span>
@@ -284,30 +296,18 @@
               </svg>
               <span class="action-label">Creator</span>
             </button>
-            <button id="closeViewer" class="icon-btn" type="button" aria-label="Close viewer" title="Close (Esc)">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                <line x1="18" y1="6" x2="6" y2="18"></line>
-                <line x1="6" y1="6" x2="18" y2="18"></line>
-              </svg>
-              <span class="action-label">Close</span>
-            </button>
           </div>
+          <button id="closeViewer" class="icon-btn viewer-close-btn" type="button" aria-label="Close viewer" title="Close (Esc)">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+            <span class="action-label">Close</span>
+          </button>
         </div>
 
         <div class="viewer-stage">
-          <button id="prevSlideBtn" class="stage-nav stage-prev hidden" type="button" aria-label="Previous file" title="Previous file (←)">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-              <polyline points="15 18 9 12 15 6"></polyline>
-            </svg>
-          </button>
-
           <div id="viewerContent" class="viewer-media"></div>
-
-          <button id="nextSlideBtn" class="stage-nav stage-next hidden" type="button" aria-label="Next file" title="Next file (→)">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-              <polyline points="9 18 15 12 9 6"></polyline>
-            </svg>
-          </button>
         </div>
 
         <div id="viewerFilmstrip" class="viewer-filmstrip hidden" role="list" aria-label="Post media gallery"></div>
@@ -320,7 +320,7 @@
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                 <polyline points="15 18 9 12 15 6"></polyline>
               </svg>
-              <span>Previous post</span>
+              <span>Prev<span class="post-nav-long">ious</span> post</span>
             </button>
             <span id="viewerPostPos" class="muted tabular"></span>
             <button id="nextPostBtn" class="btn-with-icon" type="button" title="Next post (Shift + →)">
