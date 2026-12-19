@@ -46,13 +46,6 @@ let creatorsRequestId = 0;
 let clientSideCreatorsFallback = null;
 let knownServices = [];
 
-// Recent media state
-let recentPosts = [];
-let recentOffset = 0;
-let hasMoreRecent = true;
-let isLoadingRecent = false;
-let recentRequestId = 0;
-
 // Creator detail & posts state
 let selectedCreator = null;
 let selectedProfileData = null;
@@ -315,13 +308,6 @@ function buildHashForCurrentState({ includePost = true } = {}) {
     const q = $("search").value.trim();
     if (q) params.set("q", q);
     if (mediaTypeFilter !== "all") params.set("type", mediaTypeFilter);
-  } else if (activeTab === "recent") {
-    base = "#recent";
-    const q = $("search").value.trim();
-    const service = $("service").value.trim();
-    if (q) params.set("q", q);
-    if (service) params.set("service", service);
-    if (mediaTypeFilter !== "all") params.set("type", mediaTypeFilter);
   } else if (activeTab === "bookmarks") {
     base = "#bookmarks";
     if (bookmarksSubTab === "posts") params.set("tab", "posts");
@@ -384,16 +370,6 @@ function parseRouteHash(rawHash = window.location.hash) {
       service: safeDecode(segments[1]),
       id: safeDecode(segments[2]),
       q: params.get("q") || "",
-      type: ["all", "images", "videos"].includes(params.get("type")) ? params.get("type") : "all",
-      post: params.get("post") || "",
-    };
-  }
-
-  if (segments[0] === "recent") {
-    return {
-      view: "recent",
-      q: params.get("q") || "",
-      service: params.get("service") || "",
       type: ["all", "images", "videos"].includes(params.get("type")) ? params.get("type") : "all",
       post: params.get("post") || "",
     };
@@ -913,9 +889,9 @@ function syncSearchClearButton() {
 
 function syncToolbarForView(view, creatorName = "") {
   const searchInput = $("search");
-  const isBookmarks = view === "bookmarks";
+  const hideToolbar = view === "bookmarks";
 
-  $("workspaceToolbar").classList.toggle("hidden", isBookmarks);
+  $("workspaceToolbar").classList.toggle("hidden", hideToolbar);
   $("heroSection").classList.toggle("hidden", view !== "directory");
 
   if (view === "detail") {
@@ -923,12 +899,6 @@ function syncToolbarForView(view, creatorName = "") {
     searchInput.placeholder = label;
     searchInput.setAttribute("aria-label", label);
     $("service").classList.add("hidden");
-    $("sort").classList.add("hidden");
-    $("mediaFilterBar").classList.remove("hidden");
-  } else if (view === "recent") {
-    searchInput.placeholder = "Search recent posts…";
-    searchInput.setAttribute("aria-label", "Search recent posts");
-    $("service").classList.remove("hidden");
     $("sort").classList.add("hidden");
     $("mediaFilterBar").classList.remove("hidden");
   } else if (view === "directory") {
@@ -945,7 +915,6 @@ function syncToolbarForView(view, creatorName = "") {
 function syncNavTabs(tab) {
   const map = {
     directory: "creatorsTab",
-    recent: "mediaTab",
     bookmarks: "bookmarksTab",
   };
   for (const [key, id] of Object.entries(map)) {
@@ -1305,7 +1274,7 @@ async function loadCreators({ reset = true } = {}) {
 }
 
 /* ==========================================================================
-   Post Card Rendering (Shared across Creator Posts, Recent Media, Bookmarks)
+   Post Card Rendering (Shared across Creator Posts & Bookmarks)
    ========================================================================== */
 
 function buildPostCardHtml(post, index, { showService = false } = {}) {
@@ -1456,13 +1425,9 @@ async function openCreator(
   clearTimeout(searchDebounceTimer);
   $("search").value = initialQuery;
 
-  returnTab = fromTab === "recent" ? "recent" : fromTab === "bookmarks" ? "bookmarks" : "directory";
+  returnTab = fromTab === "bookmarks" ? "bookmarks" : "directory";
   $("backLabel").textContent =
-    returnTab === "recent"
-      ? "Back to recent media"
-      : returnTab === "bookmarks"
-        ? "Back to bookmarks"
-        : "Back to creators";
+    returnTab === "bookmarks" ? "Back to bookmarks" : "Back to creators";
 
   const requestId = ++creatorRequestId;
   postRequestId += 1;
@@ -1491,7 +1456,6 @@ async function openCreator(
   syncShuffleControls();
 
   $("directory").classList.add("hidden");
-  $("recent").classList.add("hidden");
   $("bookmarks").classList.add("hidden");
   $("detail").classList.remove("hidden");
   syncToolbarForView("detail", creatorHint?.name || "");
@@ -1927,115 +1891,6 @@ function renderPosts() {
 }
 
 /* ==========================================================================
-   Recent Media View
-   ========================================================================== */
-
-function renderRecentMedia() {
-  const selectedService = $("service").value.toLowerCase();
-  const visible = recentPosts.filter((post) => {
-    const matchesService =
-      !selectedService || String(post.service || "").toLowerCase() === selectedService;
-    return matchesService && matchesMediaTypeFilter(post);
-  });
-
-  $("mediaGrid").innerHTML = visible
-    .map((post, index) => buildPostCardHtml(post, index, { showService: true }))
-    .join("");
-
-  wirePostGrid($("mediaGrid"), visible, true);
-
-  $("mediaCount").textContent =
-    mediaTypeFilter !== "all" || selectedService
-      ? `${visible.length.toLocaleString()} of ${recentPosts.length.toLocaleString()} loaded`
-      : `${visible.length.toLocaleString()} posts`;
-  $("mediaFilterSummary").textContent =
-    mediaTypeFilter !== "all" ? `${visible.length.toLocaleString()} shown` : "";
-
-  const emptyEl = $("mediaEmpty");
-  if (visible.length === 0) {
-    emptyEl.classList.remove("hidden");
-    if (recentPosts.length > 0 && mediaTypeFilter !== "all") {
-      emptyEl.innerHTML = `
-        <span>No ${escapeHtml(mediaTypeFilter)} in the ${recentPosts.length.toLocaleString()} loaded posts.</span>
-        <div class="empty-actions">
-          <button type="button" data-reset-media-filter="1">Show all media</button>
-          ${hasMoreRecent ? '<button type="button" class="primary" data-load-more-recent="1">Load next 50 posts</button>' : ""}
-        </div>
-      `;
-      emptyEl
-        .querySelector("[data-reset-media-filter]")
-        ?.addEventListener("click", () => setMediaTypeFilter("all"));
-      emptyEl
-        .querySelector("[data-load-more-recent]")
-        ?.addEventListener("click", () => loadRecentMedia({ reset: false }));
-    } else {
-      emptyEl.textContent = "No recent media matches your filter.";
-    }
-  } else {
-    emptyEl.classList.add("hidden");
-  }
-
-  $("moreRecent").classList.toggle("hidden", !hasMoreRecent);
-  $("moreRecent").disabled = isLoadingRecent || !hasMoreRecent;
-}
-
-async function loadRecentMedia({ reset = true } = {}) {
-  if (!reset && (isLoadingRecent || !hasMoreRecent)) return;
-
-  const requestId = ++recentRequestId;
-  if (reset) {
-    recentOffset = 0;
-    recentPosts = [];
-    hasMoreRecent = true;
-    $("mediaEmpty").classList.add("hidden");
-    $("moreRecent").classList.add("hidden");
-    renderPostSkeletons("mediaGrid", 3);
-  }
-
-  isLoadingRecent = true;
-  $("moreRecent").disabled = true;
-  setStatus(reset ? "Loading recent posts…" : "Loading more recent posts…");
-
-  const params = new URLSearchParams({ o: String(recentOffset) });
-  const q = $("search").value.trim();
-  if (q) params.set("q", q);
-
-  try {
-    const data = await apiGet(`/posts?${params.toString()}`);
-    if (requestId !== recentRequestId) return;
-
-    const batch = toArray(data);
-    recentPosts = reset ? batch : recentPosts.concat(batch);
-    recentOffset += POSTS_PAGE_SIZE;
-
-    const totalCount = Number(data?.count);
-    hasMoreRecent =
-      batch.length === POSTS_PAGE_SIZE &&
-      (!Number.isFinite(totalCount) || recentOffset < totalCount);
-
-    isLoadingRecent = false;
-    renderRecentMedia();
-    setStatus(
-      q
-        ? `Loaded ${recentPosts.length.toLocaleString()} recent posts matching "${q}".`
-        : `Loaded ${recentPosts.length.toLocaleString()} recent posts.`,
-    );
-  } catch (error) {
-    if (requestId !== recentRequestId) return;
-    isLoadingRecent = false;
-    $("moreRecent").disabled = !hasMoreRecent;
-    if (error.status === 400 && /bigger than total count/i.test(error.message)) {
-      hasMoreRecent = false;
-      $("moreRecent").classList.add("hidden");
-      setStatus(`Loaded all ${recentPosts.length.toLocaleString()} recent posts.`);
-    } else {
-      if (reset) $("mediaGrid").innerHTML = "";
-      setStatus(`Could not load recent posts: ${error.message}`);
-    }
-  }
-}
-
-/* ==========================================================================
    Bookmarks View
    ========================================================================== */
 
@@ -2094,10 +1949,10 @@ function renderBookmarksView() {
     emptyEl.innerHTML = `
       <span>No saved posts yet. Click the bookmark icon on any post or inside the media viewer.</span>
       <div class="empty-actions">
-        <button type="button" id="goExploreRecent">Browse recent media</button>
+        <button type="button" id="goExploreCreatorsFromPosts">Browse creators</button>
       </div>
     `;
-    $("goExploreRecent")?.addEventListener("click", () => showRecentView());
+    $("goExploreCreatorsFromPosts")?.addEventListener("click", () => showCreatorsView());
     setStatus("No bookmarked posts yet.");
     return;
   }
@@ -2965,8 +2820,6 @@ function setMediaTypeFilter(nextType, { skipHistory = false } = {}) {
 
   if (!$("detail").classList.contains("hidden")) {
     renderPosts();
-  } else if (!$("recent").classList.contains("hidden")) {
-    renderRecentMedia();
   }
 
   if (!skipHistory) {
@@ -2989,7 +2842,6 @@ function showCreatorsView({ skipHistory = false, replaceHistory = false, forceRe
   }
 
   $("directory").classList.remove("hidden");
-  $("recent").classList.add("hidden");
   $("bookmarks").classList.add("hidden");
   $("detail").classList.add("hidden");
   syncNavTabs("directory");
@@ -3008,35 +2860,6 @@ function showCreatorsView({ skipHistory = false, replaceHistory = false, forceRe
   return Promise.resolve();
 }
 
-function showRecentView({ skipHistory = false, replaceHistory = false } = {}) {
-  const wasInDetail = !$("detail").classList.contains("hidden");
-  activeTab = "recent";
-  creatorRequestId += 1;
-  postRequestId += 1;
-  isLoadingPosts = false;
-  isRandomizingPosts = false;
-  selectedCreator = null;
-  clearTimeout(searchDebounceTimer);
-
-  if (wasInDetail && !skipHistory) {
-    $("search").value = returnTab === "recent" ? savedListSearch : "";
-  }
-
-  $("directory").classList.add("hidden");
-  $("bookmarks").classList.add("hidden");
-  $("detail").classList.add("hidden");
-  $("recent").classList.remove("hidden");
-  syncNavTabs("recent");
-  syncToolbarForView("recent");
-  updateDocumentTitle("Recent Media");
-
-  if (!skipHistory) {
-    syncUrlHash({ replace: replaceHistory, includePost: false });
-  }
-
-  return loadRecentMedia({ reset: true });
-}
-
 function showBookmarksView({ skipHistory = false, replaceHistory = false } = {}) {
   activeTab = "bookmarks";
   creatorRequestId += 1;
@@ -3047,7 +2870,6 @@ function showBookmarksView({ skipHistory = false, replaceHistory = false } = {})
   clearTimeout(searchDebounceTimer);
 
   $("directory").classList.add("hidden");
-  $("recent").classList.add("hidden");
   $("detail").classList.add("hidden");
   $("bookmarks").classList.remove("hidden");
   syncNavTabs("bookmarks");
@@ -3089,14 +2911,7 @@ async function openDeepLinkedPost(route, expectedRouteId) {
   const list =
     route.view === "detail"
       ? posts.filter((item) => matchesMediaTypeFilter(item))
-      : route.view === "recent"
-        ? recentPosts.filter((item) => {
-            const selectedService = $("service").value.toLowerCase();
-            const matchesService =
-              !selectedService || String(item.service || "").toLowerCase() === selectedService;
-            return matchesService && matchesMediaTypeFilter(item);
-          })
-        : bookmarks.posts;
+      : bookmarks.posts;
 
   const allowOpenCreator = route.view !== "detail";
   const matchIdx = list.findIndex((item) => {
@@ -3171,16 +2986,6 @@ async function applyRouteFromHash({ isInitial = false } = {}) {
           await openDeepLinkedPost(route, expectedRouteId);
         }
       }
-    } else if (route.view === "recent") {
-      $("search").value = route.q;
-      ensureServiceOption(route.service);
-      $("service").value = route.service;
-      mediaTypeFilter = route.type;
-      syncMediaTypeButtons();
-      await showRecentView({ skipHistory: true });
-      if (expectedRouteId === routeRequestId && route.post) {
-        await openDeepLinkedPost(route, expectedRouteId);
-      }
     } else if (route.view === "bookmarks") {
       bookmarksSubTab = route.tab;
       showBookmarksView({ skipHistory: true });
@@ -3225,7 +3030,6 @@ function bindEvents() {
   });
 
   $("creatorsTab").addEventListener("click", () => showCreatorsView());
-  $("mediaTab").addEventListener("click", () => showRecentView());
   $("bookmarksTab").addEventListener("click", () => showBookmarksView());
 
   $("bookmarksSubControl")
@@ -3257,10 +3061,6 @@ function bindEvents() {
       }
       if (!$("directory").classList.contains("hidden")) {
         loadCreators({ reset: true });
-        return;
-      }
-      if (!$("recent").classList.contains("hidden")) {
-        loadRecentMedia({ reset: true });
       }
     }, 220);
   });
@@ -3275,8 +3075,6 @@ function bindEvents() {
       loadPosts(true);
     } else if (!$("directory").classList.contains("hidden")) {
       loadCreators({ reset: true });
-    } else if (!$("recent").classList.contains("hidden")) {
-      loadRecentMedia({ reset: true });
     }
   });
 
@@ -3284,8 +3082,6 @@ function bindEvents() {
     syncUrlHash({ replace: true, includePost: false });
     if (!$("directory").classList.contains("hidden")) {
       loadCreators({ reset: true });
-    } else if (!$("recent").classList.contains("hidden")) {
-      renderRecentMedia();
     }
   });
 
@@ -3299,8 +3095,6 @@ function bindEvents() {
   $("refresh").addEventListener("click", () => {
     if (!$("detail").classList.contains("hidden") && selectedCreator) {
       loadPosts(true);
-    } else if (!$("recent").classList.contains("hidden")) {
-      loadRecentMedia({ reset: true });
     } else {
       clientSideCreatorsFallback = null;
       loadCreators({ reset: true });
@@ -3317,19 +3111,7 @@ function bindEvents() {
     $("detail").classList.add("hidden");
     $("search").value = savedListSearch;
 
-    if (returnTab === "recent") {
-      activeTab = "recent";
-      $("recent").classList.remove("hidden");
-      syncNavTabs("recent");
-      syncToolbarForView("recent");
-      updateDocumentTitle("Recent Media");
-      syncUrlHash({ replace: false, includePost: false });
-      if (recentPosts.length) {
-        renderRecentMedia();
-      } else {
-        loadRecentMedia({ reset: true });
-      }
-    } else if (returnTab === "bookmarks") {
+    if (returnTab === "bookmarks") {
       activeTab = "bookmarks";
       $("bookmarks").classList.remove("hidden");
       syncNavTabs("bookmarks");
@@ -3353,7 +3135,6 @@ function bindEvents() {
   });
 
   $("moreCreators").addEventListener("click", () => loadCreators({ reset: false }));
-  $("moreRecent").addEventListener("click", () => loadRecentMedia({ reset: false }));
   $("more").addEventListener("click", () => loadPosts(false));
   $("randomizePostsBtn").addEventListener("click", randomizeCreatorPosts);
   $("resetOrderBtn").addEventListener("click", resetCreatorPostOrder);
@@ -3382,12 +3163,8 @@ function bindEvents() {
     } catch {}
     hideApiConfigCard();
     showToast("Connected to API proxy");
-    if (activeTab === "recent") {
-      loadRecentMedia({ reset: true });
-    } else {
-      showCreatorsView();
-      loadCreators({ reset: true });
-    }
+    showCreatorsView();
+    loadCreators({ reset: true });
   });
 
   $("apiBaseReset").addEventListener("click", () => {
@@ -3401,13 +3178,12 @@ function bindEvents() {
     $("apiBaseInput").value = "";
     hideApiConfigCard();
     showToast("Reset to default API settings");
-    if (activeTab === "recent") {
-      loadRecentMedia({ reset: true });
-    } else {
-      showCreatorsView();
-      loadCreators({ reset: true });
-    }
+    showCreatorsView();
+    loadCreators({ reset: true });
   });
+
+  // Disable browser page zoom (pinch/ctrl+wheel/ctrl+key) while keeping viewer image zoom intact
+  bindDisableBrowserZoom();
 
   // Lightbox controls & multi-touch pinch zoom
   bindViewerZoomGestures();
@@ -3528,6 +3304,68 @@ function bindEvents() {
       }
     }
   });
+}
+
+function bindDisableBrowserZoom() {
+  const isInsideViewerImage = (target) =>
+    Boolean(target && typeof target.closest === "function" && target.closest(".viewer-media.is-image"));
+
+  // Safari / iOS trackpad & touch pinch gestures
+  ["gesturestart", "gesturechange", "gestureend"].forEach((eventName) => {
+    document.addEventListener(
+      eventName,
+      (event) => {
+        event.preventDefault();
+      },
+      { passive: false },
+    );
+  });
+
+  // Block multi-finger page pinch outside the lightbox image zoom container
+  document.addEventListener(
+    "touchstart",
+    (event) => {
+      if (event.touches.length > 1 && !isInsideViewerImage(event.target)) {
+        event.preventDefault();
+      }
+    },
+    { passive: false },
+  );
+
+  document.addEventListener(
+    "touchmove",
+    (event) => {
+      if (event.touches.length > 1 && !isInsideViewerImage(event.target)) {
+        event.preventDefault();
+      }
+    },
+    { passive: false },
+  );
+
+  // Block Ctrl/Cmd + wheel browser zoom outside the lightbox image zoom container
+  window.addEventListener(
+    "wheel",
+    (event) => {
+      if ((event.ctrlKey || event.metaKey) && !isInsideViewerImage(event.target)) {
+        event.preventDefault();
+      }
+    },
+    { passive: false },
+  );
+
+  // Block Ctrl/Cmd + '+', '-', '=', '_', '0' browser zoom shortcuts
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        ["+", "-", "=", "_", "0"].includes(event.key)
+      ) {
+        event.preventDefault();
+      }
+    },
+    { passive: false },
+  );
 }
 
 /* ==========================================================================

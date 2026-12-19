@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <meta name="theme-color" content="#0b0b0f">
     <meta name="creatorvault-api" content="https://creatorvault-l0k5.netlify.app/api/v1">
     <meta name="description" content="A searchable browser for creator profiles and public posts powered by the Coomer API.">
@@ -23,8 +23,8 @@
         } catch (e) {}
       })();
     </script>
-    <link rel="stylesheet" href="./styles.css?v=8">
-    <script src="./app.js?v=8" defer></script>
+    <link rel="stylesheet" href="./styles.css?v=10">
+    <script src="./app.js?v=10" defer></script>
   </head>
   <body>
     <header class="topbar">
@@ -34,9 +34,6 @@
         <nav class="nav" aria-label="Main navigation">
           <button id="creatorsTab" class="nav-link active" type="button" aria-current="page">
             <span>Creators</span>
-          </button>
-          <button id="mediaTab" class="nav-link" type="button">
-            <span>Recent media</span>
           </button>
           <button id="bookmarksTab" class="nav-link" type="button">
             <span>Bookmarks</span>
@@ -174,18 +171,6 @@
         <div id="creatorEmpty" class="empty hidden">No creators match your search.</div>
         <div class="load-more">
           <button id="moreCreators" class="hidden" type="button">Load more creators</button>
-        </div>
-      </section>
-
-      <section id="recent" class="feed-column hidden">
-        <div class="sectionhead">
-          <h2>Recent media</h2>
-          <span id="mediaCount" class="muted tabular"></span>
-        </div>
-        <div id="mediaGrid" class="feed"></div>
-        <div id="mediaEmpty" class="empty hidden"></div>
-        <div class="load-more">
-          <button id="moreRecent" class="hidden" type="button">Load more media</button>
         </div>
       </section>
 
