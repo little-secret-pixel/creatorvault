@@ -23,8 +23,8 @@
         } catch (e) {}
       })();
     </script>
-    <link rel="stylesheet" href="./styles.css?v=13">
-    <script src="./app.js?v=13" defer></script>
+    <link rel="stylesheet" href="./styles.css?v=14">
+    <script src="./app.js?v=14" defer></script>
   </head>
   <body>
     <header class="topbar">
@@ -175,16 +175,31 @@
       </section>
 
       <section id="bookmarks" class="feed-column hidden">
-        <div class="sectionhead">
+        <div class="sectionhead bookmarks-sectionhead">
           <h2>Bookmarks</h2>
-          <div class="segmented" id="bookmarksSubControl" role="group" aria-label="Bookmark category">
-            <button type="button" class="seg-btn active" data-bookmark-tab="creators" aria-pressed="true">
-              <span>Creators</span>
-              <span id="bookmarkedCreatorsCount" class="seg-count tabular">0</span>
+          <div class="sectionhead-actions">
+            <div class="segmented" id="bookmarksSubControl" role="group" aria-label="Bookmark category">
+              <button type="button" class="seg-btn active" data-bookmark-tab="creators" aria-pressed="true">
+                <span>Creators</span>
+                <span id="bookmarkedCreatorsCount" class="seg-count tabular">0</span>
+              </button>
+              <button type="button" class="seg-btn" data-bookmark-tab="posts" aria-pressed="false">
+                <span>Posts</span>
+                <span id="bookmarkedPostsCount" class="seg-count tabular">0</span>
+              </button>
+            </div>
+            <button id="randomizeBookmarksBtn" class="icon-btn" type="button" title="Randomize bookmarks" disabled>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <polyline points="16 3 21 3 21 8"></polyline>
+                <line x1="4" y1="20" x2="21" y2="3"></line>
+                <polyline points="21 16 21 21 16 21"></polyline>
+                <line x1="15" y1="15" x2="21" y2="21"></line>
+                <line x1="4" y1="4" x2="9" y2="9"></line>
+              </svg>
+              <span id="randomizeBookmarksLabel">Randomize</span>
             </button>
-            <button type="button" class="seg-btn" data-bookmark-tab="posts" aria-pressed="false">
-              <span>Posts</span>
-              <span id="bookmarkedPostsCount" class="seg-count tabular">0</span>
+            <button id="resetBookmarksOrderBtn" class="icon-btn hidden" type="button" title="Restore saved order">
+              <span>Original order</span>
             </button>
           </div>
         </div>

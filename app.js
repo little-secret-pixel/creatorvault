@@ -64,6 +64,10 @@ let postRequestId = 0;
 
 // Bookmarks state
 let bookmarks = { creators: [], posts: [] };
+let isBookmarkedCreatorsShuffled = false;
+let shuffledBookmarkedCreators = [];
+let isBookmarkedPostsShuffled = false;
+let shuffledBookmarkedPosts = [];
 
 // Rich lightbox state
 const MIN_VIEWER_ZOOM = 1;
@@ -1894,6 +1898,102 @@ function renderPosts() {
    Bookmarks View
    ========================================================================== */
 
+function syncShuffledList(baseList, currentShuffled, keyFn) {
+  const baseByKey = new Map(baseList.map((item) => [keyFn(item), item]));
+  const kept = [];
+  const seen = new Set();
+
+  for (const item of currentShuffled) {
+    const key = keyFn(item);
+    if (baseByKey.has(key) && !seen.has(key)) {
+      kept.push(item);
+      seen.add(key);
+    }
+  }
+
+  const added = baseList.filter((item) => !seen.has(keyFn(item)));
+  return added.concat(kept);
+}
+
+function getDisplayedBookmarkedCreators() {
+  if (!isBookmarkedCreatorsShuffled) return bookmarks.creators;
+  shuffledBookmarkedCreators = syncShuffledList(
+    bookmarks.creators,
+    shuffledBookmarkedCreators,
+    (item) => getCreatorKey(item.service, item.id),
+  );
+  return shuffledBookmarkedCreators;
+}
+
+function getDisplayedBookmarkedPosts() {
+  if (!isBookmarkedPostsShuffled) return bookmarks.posts;
+  shuffledBookmarkedPosts = syncShuffledList(
+    bookmarks.posts,
+    shuffledBookmarkedPosts,
+    getPostKey,
+  );
+  return shuffledBookmarkedPosts;
+}
+
+function syncBookmarkShuffleControls() {
+  const btn = $("randomizeBookmarksBtn");
+  const label = $("randomizeBookmarksLabel");
+  const resetBtn = $("resetBookmarksOrderBtn");
+  if (!btn || !label || !resetBtn) return;
+
+  const isPostsTab = bookmarksSubTab === "posts";
+  const count = isPostsTab ? bookmarks.posts.length : bookmarks.creators.length;
+  const isShuffled = isPostsTab ? isBookmarkedPostsShuffled : isBookmarkedCreatorsShuffled;
+
+  btn.disabled = count === 0;
+  btn.classList.toggle("active-toggle", isShuffled);
+  btn.setAttribute("aria-pressed", String(isShuffled));
+  btn.setAttribute(
+    "title",
+    isPostsTab
+      ? "Randomize bookmarked posts and pictures"
+      : "Randomize bookmarked creators",
+  );
+  label.textContent = isShuffled ? "Shuffle again" : "Randomize";
+  resetBtn.classList.toggle("hidden", !isShuffled);
+}
+
+function randomizeBookmarks() {
+  if (bookmarksSubTab === "creators") {
+    if (!bookmarks.creators.length) return;
+    isBookmarkedCreatorsShuffled = true;
+    shuffledBookmarkedCreators = shuffleArray(bookmarks.creators);
+    renderBookmarksView();
+    showToast("Randomized bookmarked creators");
+    return;
+  }
+
+  if (!bookmarks.posts.length) return;
+  isBookmarkedPostsShuffled = true;
+  shuffledBookmarkedPosts = shuffleArray(bookmarks.posts).map((post) => {
+    const copy = { ...post };
+    shufflePostMediaOrder(copy);
+    return copy;
+  });
+  renderBookmarksView();
+  showToast("Randomized bookmarked posts & pictures");
+}
+
+function resetBookmarksOrder() {
+  if (bookmarksSubTab === "creators") {
+    isBookmarkedCreatorsShuffled = false;
+    shuffledBookmarkedCreators = [];
+    renderBookmarksView();
+    showToast("Restored saved creator order");
+    return;
+  }
+
+  isBookmarkedPostsShuffled = false;
+  shuffledBookmarkedPosts = [];
+  renderBookmarksView();
+  showToast("Restored saved post order");
+}
+
 function renderBookmarksView() {
   $("bookmarksSubControl")
     .querySelectorAll("[data-bookmark-tab]")
@@ -1903,11 +2003,13 @@ function renderBookmarksView() {
       btn.setAttribute("aria-pressed", String(active));
     });
 
+  syncBookmarkShuffleControls();
+
   const grid = $("bookmarksGrid");
   const emptyEl = $("bookmarksEmpty");
 
   if (bookmarksSubTab === "creators") {
-    const list = bookmarks.creators;
+    const list = getDisplayedBookmarkedCreators();
     if (!list.length) {
       grid.innerHTML = "";
       emptyEl.classList.remove("hidden");
@@ -1937,12 +2039,16 @@ function renderBookmarksView() {
       });
     });
 
-    setStatus(`Showing ${list.length.toLocaleString()} bookmarked creators.`);
+    setStatus(
+      isBookmarkedCreatorsShuffled
+        ? `Showing ${list.length.toLocaleString()} randomized bookmarked creators.`
+        : `Showing ${list.length.toLocaleString()} bookmarked creators.`,
+    );
     return;
   }
 
   // Bookmarked posts sub-tab
-  const list = bookmarks.posts;
+  const list = getDisplayedBookmarkedPosts();
   if (!list.length) {
     grid.innerHTML = "";
     emptyEl.classList.remove("hidden");
@@ -1962,7 +2068,11 @@ function renderBookmarksView() {
     .map((post, index) => buildPostCardHtml(post, index, { showService: true }))
     .join("");
   wirePostGrid(grid, list, true);
-  setStatus(`Showing ${list.length.toLocaleString()} bookmarked posts.`);
+  setStatus(
+    isBookmarkedPostsShuffled
+      ? `Showing ${list.length.toLocaleString()} randomized bookmarked posts.`
+      : `Showing ${list.length.toLocaleString()} bookmarked posts.`,
+  );
 }
 
 /* ==========================================================================
@@ -3120,6 +3230,8 @@ function bindEvents() {
   $("more").addEventListener("click", () => loadPosts(false));
   $("randomizePostsBtn").addEventListener("click", randomizeCreatorPosts);
   $("resetOrderBtn").addEventListener("click", resetCreatorPostOrder);
+  $("randomizeBookmarksBtn").addEventListener("click", randomizeBookmarks);
+  $("resetBookmarksOrderBtn").addEventListener("click", resetBookmarksOrder);
 
   // API Proxy Settings (for GitHub Pages / custom Netlify proxy)
   $("openApiConfig").addEventListener("click", () => showApiConfigCard());

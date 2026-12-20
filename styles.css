@@ -578,14 +578,14 @@ select:focus-visible,
   letter-spacing: -0.02em;
 }
 
-.posts-sectionhead .sectionhead-title {
+.sectionhead-title {
   display: flex;
   align-items: baseline;
   gap: 10px;
   flex-wrap: wrap;
 }
 
-.posts-sectionhead .sectionhead-actions {
+.sectionhead-actions {
   display: flex;
   align-items: center;
   gap: 8px;
